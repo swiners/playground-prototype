@@ -762,26 +762,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }));
     }));
   }
-  function BounceDots({
-    color = '#fff'
-  }) {
-    return React.createElement("div", {
-      style: {
-        display: 'flex',
-        gap: 7
-      }
-    }, [0, 1, 2].map(i => React.createElement("span", {
-      key: i,
-      className: "v-bounce-dot",
-      style: {
-        width: 9,
-        height: 9,
-        borderRadius: '50%',
-        background: color,
-        animationDelay: `${i * 0.15}s`
-      }
-    })));
-  }
   function Field({
     sz,
     label,
@@ -3472,54 +3452,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       panelH: panelH
     }, cfg)));
   }
-  function VSplash({
-    onDone
-  }) {
-    const [leaving, setLeaving] = useState(false);
-    useEffect(() => {
-      const a = setTimeout(() => setLeaving(true), 700);
-      const b = setTimeout(() => onDone && onDone(), 1150);
-      return () => {
-        clearTimeout(a);
-        clearTimeout(b);
-      };
-    }, []);
-    return React.createElement("div", {
-      className: "v-splash",
-      style: {
-        position: 'absolute',
-        inset: 0,
-        zIndex: 20,
-        background: V1_PANEL,
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 22,
-        opacity: leaving ? 0 : 1
-      }
-    }, React.createElement(VScene, null), React.createElement("div", {
-      className: "v-splash-logo",
-      style: {
-        position: 'relative',
-        zIndex: 1,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 18
-      }
-    }, React.createElement(PLogo, {
-      size: 84
-    }), React.createElement("span", {
-      style: {
-        color: ON_TEAL.title,
-        fontSize: 22,
-        fontWeight: 700,
-        letterSpacing: '-0.01em'
-      }
-    }, "Playground"), React.createElement(BounceDots, null)));
-  }
   function SignInFlow({
     layout,
     bare,
@@ -3569,19 +3501,12 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const [forgotFrom, setForgotFrom] = useState('auth');
     const [fromGallery, setFromGallery] = useState(isErrorView(_s0));
     const [nonce, setNonce] = useState(0);
-    const [splash, setSplash] = useState(!bare && !overlay && _s0 === 'service');
-    const [splashId, setSplashId] = useState(0);
     const rootRef = useRef(null);
     const creds = useCreds({
       offline
     });
     const forgot = useForgot();
     const eduForgot = useForgot('educator');
-    const launch = () => {
-      if (bare) return;
-      setSplashId(n => n + 1);
-      setSplash(true);
-    };
     const goScenario = sc => {
       setScenario(sc);
       setEduSort('recent');
@@ -3608,7 +3533,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }
       setFromGallery(sc === 'errors');
       setNonce(n => n + 1);
-      if (sc !== 'errors') launch();
     };
     const resetFlow = () => goScenario('service');
     const signOutService = () => {
@@ -3838,9 +3762,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       drop: "Log out",
       onKeep: () => setAskOut(false),
       onDrop: doSignOutService
-    }), splash && React.createElement(VSplash, {
-      key: `splash-${splashId}`,
-      onDone: () => setSplash(false)
     }));
   }
   function PinSetupOver({
@@ -3882,7 +3803,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     ErrorGallery,
     ERROR_STATES,
     ERROR_STEPS,
-    VSplash,
     EDU_METHODS,
     SERVICE_OUTCOME,
     DEVICE,

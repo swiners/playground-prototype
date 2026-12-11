@@ -220,8 +220,15 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }
   }];
   const IDLE_DEFAULT_MS = 10 * 60 * 1000;
+  const PG_ENTRY_KEYS = ['s', 'phase', 'scenario', 'step', 'room', 'scope', 'locked', 'expire'];
+  function pgOpensInRoom(p) {
+    if (p.start === 'signin') return false;
+    if (p.start === 'room') return true;
+    if (p.rail === 'off') return false;
+    return !PG_ENTRY_KEYS.some(k => p[k]);
+  }
   function cachedCentre(p) {
-    if (p.phase === 'dash' || p.scope || p.room) return true;
+    if (p.phase === 'dash' || p.scope || p.room || pgOpensInRoom(p)) return true;
     if (p.scenario === 'educator' || p.scenario === 'return') return true;
     return ['educators', 'sameday', 'pin', 'auth', 'edupass', 'rooms', 'hub', 'pinsetup', 'addEducator'].indexOf(p.step) >= 0;
   }
@@ -304,7 +311,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const isIpad = layout.device === 'ipad';
     const land = layout.orient === 'landscape';
     const rooms = signinRooms();
-    const startedInDash = params.phase === 'dash' || !!params.scope || !!params.room;
+    const startedInDash = params.phase === 'dash' || !!params.scope || !!params.room || pgOpensInRoom(params);
     const seedEducator = EDUCATORS[0];
     const [session, setSession] = useState(() => startedInDash ? {
       phase: 'dash',
@@ -374,7 +381,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         if (params[k]) keep[k] = params[k];
       });
       if (params.conn) keep.conn = params.conn;
-      applyParams(scenario === 'service' ? keep : {
+      applyParams(scenario === 'service' ? {
+        ...keep,
+        start: 'signin'
+      } : {
         ...keep,
         scenario
       });

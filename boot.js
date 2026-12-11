@@ -9,7 +9,7 @@ ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(w
 requestAnimationFrame(() => {
   const boot = document.getElementById('boot');
   boot.classList.add('is-gone');
-  setTimeout(() => boot.remove(), 400);
+  setTimeout(() => boot.remove(), 250);
 });
 const params = new URLSearchParams(window.location.search);
 if (params.get('bare')) document.body.classList.add('is-bare');
