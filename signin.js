@@ -973,36 +973,34 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     value,
     onChange
   }) {
-    const pill = on => ({
-      all: 'unset',
-      cursor: 'pointer',
-      boxSizing: 'border-box',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      height: 32,
-      padding: '0 12px',
-      borderRadius: 'var(--sd-radius-full)',
-      fontFamily: 'var(--sd-font-family)',
-      fontSize: 12,
-      background: on ? 'var(--sd-colour-action-primary)' : 'var(--sd-colour-surface-cyan)',
-      color: on ? 'var(--sd-colour-text-inverse)' : 'var(--sd-colour-text-on-cyan)'
-    });
+    const opts = [['recent', 'Recent'], ['name', 'Name']];
+    const move = (e, i) => {
+      const j = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? (i + 1) % opts.length : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? (i - 1 + opts.length) % opts.length : null;
+      if (j == null) return;
+      e.preventDefault();
+      onChange(opts[j][0]);
+      const next = e.currentTarget.parentElement.children[j];
+      if (next) next.focus();
+    };
     return React.createElement("div", {
+      className: "ds-segmented ds-segmented--touch",
+      role: "radiogroup",
+      "aria-label": "Sort educators",
       style: {
-        display: 'flex',
-        gap: 8,
         flexShrink: 0
       }
-    }, React.createElement("button", {
+    }, opts.map(([k, l], i) => React.createElement("button", {
+      key: k,
       type: "button",
-      style: pill(value === 'recent'),
-      onClick: () => onChange('recent')
-    }, "Recent"), React.createElement("button", {
-      type: "button",
-      style: pill(value === 'name'),
-      onClick: () => onChange('name')
-    }, "Name"));
+      role: "radio",
+      "aria-checked": value === k,
+      tabIndex: value === k ? 0 : -1,
+      onKeyDown: e => move(e, i),
+      className: 'ds-segmented__item' + (value === k ? ' ds-segmented__item--selected' : ''),
+      onClick: () => onChange(k)
+    }, React.createElement("span", {
+      className: "ds-segmented__label"
+    }, l))));
   }
   function SearchIcon({
     color = 'currentColor'

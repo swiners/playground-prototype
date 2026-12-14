@@ -37,6 +37,9 @@
 }
 .pgc-head:last-child { box-shadow: none; }
 
+.pgc-work--page .pgc-head, .pgc-work--page .pgc-head--sub { position: static; }
+.pgc-work--page > aside > .pgc-card { height: auto; flex: 0 1 auto; min-height: 0; }
+
 .pgc-head--sub { top: var(--pgc-head-h); z-index: 1; background: var(--sd-colour-surface-subtle); }
 .pgc-head__label { font-size: var(--sd-font-size-sm); font-weight: var(--sd-font-weight-semibold); color: var(--sd-colour-text-primary); }
 .pgc-head__count { font-size: var(--sd-font-size-sm); font-weight: var(--sd-font-weight-regular); font-variant-numeric: tabular-nums; color: var(--sd-colour-text-primary); }

@@ -2221,7 +2221,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     nappy: 'Nappy change / toilet',
     meal: 'Meal',
     sun: 'Sunscreen',
-    med: 'Medication'
+    med: 'Medication',
+    incident: 'Incident'
   };
   const RD_LOG_TITLE = {
     sleep: 'Sleep check',
@@ -2229,6 +2230,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     meal: 'Meal',
     sun: 'Sunscreen',
     med: 'Medication',
+    incident: 'Incident',
     in: 'Signed in',
     out: 'Signed out',
     absent: 'Marked absent'
@@ -2351,7 +2353,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
   const RD_LOG_JUST_MINS = 15;
   const rdCohortReason = (kind, c, cfg) => {
     if (!c || cfg && cfg.attendance) return null;
-    if (kind !== 'sleep') {
+    if (kind !== 'sleep' && kind !== 'sun') {
       const last = (c.last || []).find(([k]) => k === kind);
       if (last) {
         const since = RD_MINS(RD_NOW) - RD_MINS(last[1]);
@@ -2393,6 +2395,44 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const p = String(t).split(':');
     return `${String(p[0]).padStart(2, '0')}:${p[1] || '00'}`;
   };
+  const RD_FAMILY_TODAY = {
+    'Emma Johnson': [['6:20', 'sleep', 'Slept well last night'], ['6:40', 'nappy', 'Wet'], ['6:55', 'meal', 'Breakfast']],
+    'Toby Fairweather': [['6:10', 'sleep', 'Slept poorly last night'], ['6:45', 'nappy', 'Soiled'], ['6:50', 'meal', 'Breakfast']]
+  };
+  function rdFamily(c, dayOffset = 0) {
+    if (c.status === 'other') return [];
+    const seed = rdSeed(c.id) + dayOffset * 11;
+    const named = !!RD_FAMILY_TODAY[c.name];
+    const past = dayOffset > 0;
+    let evs = [];
+    if (!past) evs = RD_FAMILY_TODAY[c.name] || [];else {
+      if (seed % 9 === 0 || seed % 13 === 0) return [];
+      if (named ? dayOffset > 4 : seed % 3 !== 0) return [];
+      evs = [['6:15', 'sleep', seed % 2 ? 'Slept well last night' : 'Slept poorly last night'], ['6:50', 'meal', 'Breakfast']];
+      if (dayOffset % 2 === 0) evs.push(['17:50', 'meal', 'Dinner']);
+    }
+    const g = rdPeople(c).guardians;
+    const by = g.length ? g[seed % g.length].name : null;
+    return evs.map(([at, kind, detail]) => ({
+      min: RD_MINS(at),
+      kind,
+      title: kind === 'sleep' ? 'Sleep' : undefined,
+      detail,
+      by,
+      origin: 'family'
+    }));
+  }
+  const rdIncRowsOn = (c, on) => (rdIncStore.data && rdIncStore.data.records || []).filter(r => r.childId === c.id && (r.on || 0) === on);
+  const rdIncPill = r => rdIncStatus(r) === 'unsigned' ? 'Waiting for the family’s signature' : null;
+  const rdIncTimelineRows = (c, on) => rdIncRowsOn(c, on).map(r => ({
+    min: RD_MINS(r.at),
+    kind: 'incident',
+    detail: rdIncNatureText(r, 2),
+    by: r.by,
+    incId: r.id,
+    pill: rdIncPill(r),
+    seq: 1000
+  }));
   function rdTimeline(c, dayOffset = 0) {
     const past = dayOffset > 0;
     const seed = rdSeed(c.id) + dayOffset * 11;
@@ -2444,6 +2484,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         note: x.note || null,
         doseId: x.id
       }));
+      rdFamily(c, dayOffset).forEach(r => rows.push(r));
+      rdIncTimelineRows(c, dayOffset).forEach(r => rows.push(r));
       return rows.map(r => ({
         ...r,
         at: RD_HHMM(r.min),
@@ -2566,6 +2608,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       note: x.note || null
     }));
     const amended = new Set(c.corrected || []);
+    rdFamily(c, 0).forEach(r => rows.push(r));
+    rdIncTimelineRows(c, 0).forEach(r => rows.push(r));
     return rows.map(r => ({
       ...r,
       at: RD_HHMM(r.min),
@@ -3449,28 +3493,16 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     onChange,
     ariaLabel
   }) {
-    return React.createElement("span", {
-      role: "radiogroup",
-      "aria-label": ariaLabel,
+    return React.createElement("div", {
       style: {
         display: 'flex',
-        flexWrap: 'wrap',
-        gap: 6,
         minWidth: 0
       }
-    }, options.map(o => {
-      const [k, l] = Array.isArray(o) ? o : [o, o];
-      const on = value === k;
-      return React.createElement("button", {
-        key: k,
-        type: "button",
-        role: "radio",
-        "aria-checked": on,
-        onClick: () => onChange(k),
-        className: `ds-selection-pill${on ? ' ds-selection-pill--selected' : ''}`
-      }, React.createElement("span", {
-        className: "ds-selection-pill__label"
-      }, l));
+    }, React.createElement(RdSegmented, {
+      options: options,
+      value: value == null ? null : value,
+      onChange: onChange,
+      ariaLabel: ariaLabel
     }));
   }
   function RdNotAppliedToggle({
@@ -5636,11 +5668,11 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           flex: 1,
           minWidth: 0
         } : {
-          width: 168,
+          width: 184,
           flexShrink: 0
         })
       }
-    }, React.createElement("span", {
+    }, "   ", React.createElement("span", {
       style: {
         fontSize: 15.5,
         fontWeight: 700,
@@ -6277,6 +6309,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
   }) {
     return React.createElement(RdPaneShell, {
       wide: wide,
+      gap: 18,
       icon: "tick",
       title: `${d.tickedCount} selected`,
       onClose: d.clearSelection,
@@ -6291,7 +6324,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         full: true,
         onClick: d.clearSelection
       }, "Clear selection"))
-    }, !!d.attendanceActions.length && React.createElement(React.Fragment, null, React.createElement(RdLabel, null, "Attendance for these ", d.tickedCount), React.createElement("div", {
+    }, !!d.attendanceActions.length && React.createElement("div", {
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8
+      }
+    }, React.createElement(RdLabel, null, "Attendance for these ", d.tickedCount), React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -6333,7 +6372,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }, n), React.createElement(SdIcon, {
       name: "chevron-right",
       size: 15
-    }))))), React.createElement(RdLabel, null, "Log for these ", d.tickedCount), React.createElement("div", {
+    }))))), React.createElement("div", {
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8
+      }
+    }, React.createElement(RdLabel, null, "Log for these ", d.tickedCount), React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -6398,11 +6443,11 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }), React.createElement(SdIcon, {
       name: "chevron-right",
       size: 15
-    }))), React.createElement("div", {
+    })))), React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
-        gap: 7
+        gap: 8
       }
     }, React.createElement("span", {
       style: {
@@ -6515,7 +6560,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }, d.bulkScope.narrowed ? d.bulkScope.count ? 'Follows the filter — only the children on the list right now. Adjust the exceptions in the sheet.' : 'Nobody on the list right now is signed in, so there is no one to log for.' : 'Each round starts with the children it applies to — a sleep check with everyone here, sunscreen with those awake. The rest are in the sheet, ready to add. Filter or group the list first to log for fewer.'), React.createElement("div", {
         style: {
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
           gap: 7
         }
       }, d.bulkEvents.map(k => {
@@ -6759,7 +6804,11 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const firstIn = c.status === 'here' && signedIns.length > 1 ? signedIns[0].at : null;
     const anyLocked = !can('healthEvents', scope) || !can('medication', scope);
     const corrected = c.corrected || [];
-    const paneDay = rdDayOf(c).slice().sort(rdByTime);
+    const paneInc = readOnly ? [] : rdIncRowsOn(c, 0).map(r => Object.assign(['incident', r.at, rdIncNatureText(r, 2), null, null, null, null, r.by, null, null], {
+      incId: r.id,
+      pill: rdIncPill(r)
+    }));
+    const paneDay = [...rdDayOf(c), ...paneInc].sort(rdByTime);
     const profileLink = onProfile ? React.createElement("span", {
       style: {
         alignSelf: 'flex-start',
@@ -6993,7 +7042,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           background: 'var(--sd-colour-surface-grey)',
           color: sub
         }
-      }, "Amended"), isPending && isPending(c, k, rid) ? React.createElement(RdPendingTag, null) : null), rec && React.createElement(RdSleepRecord, {
+      }, "Amended"), entry.pill && React.createElement("span", {
+        className: "ds-pill ds-pill--xs ds-pill--orange ds-pill--minimal"
+      }, entry.pill), isPending && isPending(c, k, rid) ? React.createElement(RdPendingTag, null) : null), rec && React.createElement(RdSleepRecord, {
         rec: rec,
         style: {
           fontSize: 12,
@@ -7055,7 +7106,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         size: 14
       })));
       return canOpen ? React.createElement("button", {
-        key: rid || k,
+        key: rid || entry.incId || k,
         type: "button",
         onClick: () => onOpenRecord({
           kind: k,
@@ -7066,7 +7117,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           type,
           rec,
           by,
-          rid
+          rid,
+          incId: entry.incId
         }),
         className: "fp-row",
         "aria-label": `Open ${k === 'sleep' ? rdEventTitle(k, ctx) : RD_EVENT_LABEL[k] || RD_LOG_TITLE[k] || 'note'} at ${RD_AMPM(t)}${by ? `, recorded by ${by}` : ''}`,
@@ -7084,7 +7136,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           borderRadius: 'var(--sd-radius-m)'
         }
       }, row) : React.createElement("div", {
-        key: rid || k,
+        key: rid || entry.incId || k,
         style: {
           display: 'flex',
           alignItems: 'center',
@@ -7396,6 +7448,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     key: 'note',
     label: 'Notes',
     none: 'notes'
+  }, {
+    key: 'incident',
+    label: 'Incidents',
+    none: 'incidents'
   }];
   const rdLogKey = e => e.kind === 'in' || e.kind === 'out' || e.kind === 'absent' ? 'attendance' : e.kind;
   const rdLogIn = (e, cat) => cat === 'all' || rdLogKey(e) === cat;
@@ -7407,8 +7463,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     note: e.note || null,
     by: e.by || null,
     title: e.title,
+    origin: e.origin || null,
     past,
-    why: past ? 'A past day is a closed record. It can’t be changed.' : e.kind === 'in' || e.kind === 'out' ? 'A sign-in or sign-out is a record of attendance. It can’t be changed here.' : null
+    why: e.origin === 'family' ? 'A family member recorded this at home. Only they can change it.' : past ? 'A past day is a closed record. It can’t be changed.' : e.kind === 'in' || e.kind === 'out' ? 'A sign-in or sign-out is a record of attendance. It can’t be changed here.' : null
   });
   function RdEventLog({
     child,
@@ -7481,7 +7538,11 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       const last = i === timeline.length - 1;
       const openable = !!onOpenRecord;
       const rowDetail = e.kind === 'meal' && e.detail ? String(e.detail).split(' · ')[0] : e.detail;
-      const open = () => onOpenRecord(e.doseId ? rdDoseEntry(child, e.doseId) : e.live && !past ? rdRecordOf(child, e.rid) || rdLastOf(child, e.kind) : rdRowEntry(e, past));
+      const family = e.origin === 'family';
+      const open = () => onOpenRecord(e.incId ? {
+        kind: 'incident',
+        incId: e.incId
+      } : e.doseId ? rdDoseEntry(child, e.doseId) : e.live && !past ? rdRecordOf(child, e.rid) || rdLastOf(child, e.kind) : rdRowEntry(e, past));
       const textBlock = React.createElement(React.Fragment, null, React.createElement("span", {
         style: {
           display: 'flex',
@@ -7506,7 +7567,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         style: chip('var(--sd-colour-surface-cyan)', 'var(--sd-colour-text-on-cyan)')
       }, "Just logged"), e.amended && React.createElement("span", {
         style: chip('var(--sd-colour-surface-grey)', sub)
-      }, "Edited")), openable && React.createElement("span", {
+      }, "Edited"), e.pill && React.createElement("span", {
+        className: "ds-pill ds-pill--xs ds-pill--orange ds-pill--minimal"
+      }, e.pill)), openable && React.createElement("span", {
         style: {
           color: sub,
           flexShrink: 0,
@@ -7524,9 +7587,18 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         style: {
           fontSize: 'var(--sd-font-size-xs)',
           fontWeight: 'var(--sd-font-weight-medium)',
-          color: sub
+          color: sub,
+          ...(family ? {
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            flexWrap: 'wrap'
+          } : null)
         }
-      }, e.by, e.by && e.note ? ' · ' : null, e.note ? React.createElement("span", {
+      }, e.by, family && React.createElement("span", {
+        className: "ds-pill ds-pill--xs ds-pill--grey ds-pill--ghost",
+        "data-origin": "family"
+      }, "Family"), e.by && e.note ? ' · ' : null, e.note ? React.createElement("span", {
         style: {
           fontWeight: 'var(--sd-font-weight-regular)',
           fontStyle: 'italic'
@@ -7592,7 +7664,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }, openable ? React.createElement("button", {
         type: "button",
         className: "fp-row",
-        "aria-label": [`Open ${e.title}`, rowDetail || null, RD_AMPM(e.at), e.by ? `recorded by ${e.by}` : null].filter(Boolean).join(', '),
+        "aria-label": [`Open ${e.title}${family ? ', logged by family' : ''}`, rowDetail || null, RD_AMPM(e.at), e.by ? `recorded by ${e.by}` : null].filter(Boolean).join(', '),
         onClick: open,
         style: {
           all: 'unset',
@@ -7988,7 +8060,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     onClose,
     covered = false,
     onSign,
-    onAbsent,
     pendingAtt = false,
     onSleepSetup,
     educator = null
@@ -8218,35 +8289,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       setDayOffset(d);
       setLogCat('all');
     };
-    const glance = logPast ? [] : ['sleep', 'meal', 'nappy'].map(k => (child.last || []).find(([kk]) => kk === k)).filter(Boolean);
-    const glanceLabel = k => k === 'nappy' ? 'Nappy' : RD_EVENT_LABEL[k] || k;
     const logBody = React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
         gap: split ? 10 : 8
       }
-    }, !!glance.length && React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: 8
-      }
-    }, glance.map(([kind, at]) => React.createElement("span", {
-      key: kind,
-      className: "ds-pill ds-pill--sm ds-pill--grey",
-      style: {
-        gap: 6,
-        padding: '4px 11px',
-        background: 'var(--sd-colour-surface-sunken)',
-        fontSize: 'var(--sd-font-size-xs)',
-        whiteSpace: 'nowrap'
-      }
-    }, React.createElement("span", {
-      style: {
-        fontWeight: 'var(--sd-font-weight-semibold)'
-      }
-    }, glanceLabel(kind)), React.createElement("span", null, RD_AMPM(at), !readOnly && rdAgo(at) ? ` · ${rdAgo(at)}` : '')))), React.createElement("div", {
+    }, React.createElement("div", {
       style: {
         display: 'flex',
         alignItems: 'center',
@@ -8681,13 +8730,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           flexBasis: '100%'
         })
       }
-    }, st === 'expected' && onAbsent && React.createElement(RdOutBtn, {
-      glyph: "close",
-      onClick: onAbsent,
-      style: split ? undefined : {
-        flex: '1 1 auto'
-      }
-    }, "Mark absent"), (st === 'expected' || st === 'other' || st === 'absent') && React.createElement(RdAction, {
+    }, (st === 'expected' || st === 'other' || st === 'absent') && React.createElement(RdAction, {
       glyph: "signin",
       primary: true,
       small: split,
@@ -9091,16 +9134,39 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const bottom = arrangement === 'bottom';
     const compact = arrangement === 'none' || arrangement === 'side-portrait';
     const side = arrangement === 'side' || arrangement === 'side-portrait';
-    const list = React.createElement("div", {
-      className: 'pgc-list' + (compact ? '' : ' pgc-list--roomy'),
-      style: {
-        flex: side ? '2 1 0' : '1 1 0',
-        minWidth: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0
-      }
-    }, React.createElement("div", {
+    const idlePane = !d.tickedCount && !d.selected && !d.selectedRoom;
+    const pane = d.tickedCount ? React.createElement(RdPaneBatch, {
+      d: d,
+      wide: bottom
+    }) : d.selected ? React.createElement(RdPaneChild, {
+      c: d.selected,
+      scope: d.scope,
+      roomName: d.roomNameOf(d.selected),
+      bookInto: d.scope === 'room' ? (RD_ROOMS.find(x => x.key === d.roomKey) || {}).name : null,
+      wide: bottom,
+      offline: d.conn === 'offline',
+      isPending: d.isPendingEvent,
+      readOnly: d.readOnly,
+      onChooseEvent: () => d.openChooser(d.selected),
+      onIncident: d.incidentsOn ? () => d.openIncident(d.selected) : undefined,
+      onSign: d.canAttend ? dir => d.openSign(d.selected, dir) : undefined,
+      onAbsent: d.canAttend && rdAttOn('absence') ? () => d.openBulk('absent', [d.selected.id]) : undefined,
+      onOpenRecord: entry => d.openRecord(d.selected, entry),
+      onProfile: () => d.openProfile(d.selected),
+      onClose: () => d.openChild(null),
+      onOpenRoom: () => d.goRoom(d.selected.room),
+      onTag: d.canTagOne ? () => d.openTagOne(d.selected) : undefined
+    }) : d.selectedRoom ? React.createElement(RdPaneRoom, {
+      r: d.selectedRoom,
+      showStaff: d.showStaff,
+      wide: bottom,
+      onClose: () => d.openRoom(null),
+      onOpenRoom: () => d.goRoom(d.selectedRoom.key)
+    }) : React.createElement(RdPaneNow, {
+      d: d,
+      wide: bottom
+    });
+    const controls = React.createElement(React.Fragment, null, React.createElement("div", {
       style: {
         display: 'flex',
         alignItems: 'center',
@@ -9136,7 +9202,17 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       onClose: () => setViewOpen(false)
     }), React.createElement(RdFreshness, {
       d: d
-    }), React.createElement("div", {
+    }));
+    const list = React.createElement("div", {
+      className: 'pgc-list' + (compact ? '' : ' pgc-list--roomy'),
+      style: {
+        flex: side ? '2 1 0' : '1 1 0',
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0
+      }
+    }, !bottom && controls, React.createElement("div", {
       className: "pgc-scroll",
       style: {
         flex: 1,
@@ -9145,7 +9221,14 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         display: 'flex',
         flexDirection: 'column'
       }
-    }, (() => {
+    }, bottom && React.createElement("div", {
+      className: 'pgc-list' + (compact ? '' : ' pgc-list--roomy'),
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        flexShrink: 0
+      }
+    }, controls), (() => {
       const renderItem = it => it.__room ? React.createElement(RdRoomRow, {
         key: it.key,
         r: it,
@@ -9230,38 +9313,11 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         roomName: d.roomNameOf(c),
         onOpen: () => d.openChild(c)
       })
-    })));
-    const pane = d.tickedCount ? React.createElement(RdPaneBatch, {
-      d: d,
-      wide: bottom
-    }) : d.selected ? React.createElement(RdPaneChild, {
-      c: d.selected,
-      scope: d.scope,
-      roomName: d.roomNameOf(d.selected),
-      bookInto: d.scope === 'room' ? (RD_ROOMS.find(x => x.key === d.roomKey) || {}).name : null,
-      wide: bottom,
-      offline: d.conn === 'offline',
-      isPending: d.isPendingEvent,
-      readOnly: d.readOnly,
-      onChooseEvent: () => d.openChooser(d.selected),
-      onIncident: d.incidentsOn ? () => d.openIncident(d.selected) : undefined,
-      onSign: d.canAttend ? dir => d.openSign(d.selected, dir) : undefined,
-      onAbsent: d.canAttend && rdAttOn('absence') ? () => d.openBulk('absent', [d.selected.id]) : undefined,
-      onOpenRecord: entry => d.openRecord(d.selected, entry),
-      onProfile: () => d.openProfile(d.selected),
-      onClose: () => d.openChild(null),
-      onOpenRoom: () => d.goRoom(d.selected.room),
-      onTag: d.canTagOne ? () => d.openTagOne(d.selected) : undefined
-    }) : d.selectedRoom ? React.createElement(RdPaneRoom, {
-      r: d.selectedRoom,
-      showStaff: d.showStaff,
-      wide: bottom,
-      onClose: () => d.openRoom(null),
-      onOpenRoom: () => d.goRoom(d.selectedRoom.key)
-    }) : React.createElement(RdPaneNow, {
-      d: d,
-      wide: bottom
-    });
+    }), bottom && idlePane && React.createElement("div", {
+      style: {
+        flexShrink: 0
+      }
+    }, pane)));
     if (!split) {
       const batchOnly = !!d.tickedCount;
       const overlay = batchOnly ? batchOpen : !!(d.selected || d.selectedRoom);
@@ -9328,7 +9384,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }, `Actions for ${d.tickedCount} selected`)));
     }
     return React.createElement("div", {
-      className: "pgc-work",
+      className: 'pgc-work' + (bottom ? ' pgc-work--page' : ''),
       style: {
         flex: 1,
         minHeight: 0,
@@ -9337,11 +9393,17 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         gap: bottom ? 14 : 16,
         padding: pad
       }
-    }, list, React.createElement("aside", {
-      style: bottom ? {
+    }, list, !(bottom && idlePane) && React.createElement("aside", {
+      style: bottom ? d.tickedCount ? {
         flexShrink: 0,
-        height: '46%',
+        height: '58%',
         minHeight: 300
+      } : {
+        flexShrink: 0,
+        maxHeight: '52%',
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column'
       } : {
         flex: '1 1 0',
         minWidth: 260,
@@ -9820,10 +9882,15 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     toneOf
   }) {
     const box = React.useRef(null);
+    const naturalRef = React.useRef(0);
     const opts = options.map(o => Array.isArray(o) ? o : [o, o]);
     const keys = opts.map(o => o[0]);
-    const [wrap, setWrap] = useState(false);
+    const [island, setIsland] = useState(false);
     const labelKey = opts.map(o => o[1]).join(' ');
+    useLayoutEffect(() => {
+      naturalRef.current = 0;
+      setIsland(false);
+    }, [labelKey]);
     useLayoutEffect(() => {
       const el = box.current;
       const parent = el && el.parentElement;
@@ -9831,21 +9898,22 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       const fit = () => {
         const cs = getComputedStyle(parent);
         const avail = parent.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-        const natural = Array.from(el.children).reduce((w, c) => w + c.offsetWidth, 0) + RD_SEG_CHROME;
-        if (onNatural) onNatural(natural);
-        setWrap(avail > 0 && natural > avail);
+        if (el.classList.contains('ds-segmented')) naturalRef.current = Array.from(el.children).reduce((w, c) => w + c.offsetWidth, 0) + RD_SEG_CHROME + (toneOf ? 22 : 0);
+        const natural = naturalRef.current;
+        if (onNatural && natural) onNatural(natural);
+        if (avail > 0 && natural > 0) setIsland(natural > avail);
       };
       fit();
       const ro = new ResizeObserver(fit);
       ro.observe(parent);
       return () => ro.disconnect();
-    }, [labelKey, toneOf ? value : null]);
+    }, [labelKey, island, toneOf ? value : null]);
     const move = delta => {
       const i = keys.indexOf(value);
       const next = i < 0 ? keys[delta > 0 ? 0 : keys.length - 1] : keys[(i + delta + keys.length) % keys.length];
       onChange(next);
       requestAnimationFrame(() => {
-        const btns = box.current ? box.current.querySelectorAll('.ds-segmented__item') : [];
+        const btns = box.current ? box.current.querySelectorAll('[role="radio"]') : [];
         const ni = keys.indexOf(next);
         if (btns[ni]) btns[ni].focus();
       });
@@ -9859,7 +9927,43 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         move(-1);
       }
     };
-    const cls = 'ds-segmented' + (size === 'touch' ? ' ds-segmented--touch' : '') + (variant === 'raised' ? ' ds-segmented--raised' : '') + (wrap ? ' ds-segmented--wrap' : '');
+    if (island) {
+      return React.createElement("div", {
+        ref: box,
+        role: "radiogroup",
+        "aria-label": labelledBy ? undefined : ariaLabel,
+        "aria-labelledby": labelledBy,
+        onKeyDown: onKeyDown,
+        style: {
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: RD_TOUCH ? 8 : 6,
+          minWidth: 0
+        }
+      }, opts.map(([k, l], i) => {
+        const on = value === k;
+        const tone = on && toneOf ? toneOf(k) : 'ok';
+        return React.createElement("button", {
+          key: k,
+          type: "button",
+          role: "radio",
+          "aria-checked": on,
+          tabIndex: on || keys.indexOf(value) < 0 && i === 0 ? 0 : -1,
+          className: 'rd-pill ' + (RD_TOUCH ? 'rd-pill--touch' : 'rd-pill--sm') + (tone === 'alert' ? ' rd-pill--alert' : tone === 'note' ? ' rd-pill--note' : ''),
+          style: RD_TOUCH ? {
+            height: RD_TOUCH_PX
+          } : undefined,
+          onClick: () => onChange(k)
+        }, tone === 'alert' && React.createElement(SdIcon, {
+          name: "warning",
+          size: RD_TOUCH ? 16 : 12
+        }), tone === 'note' && React.createElement(SdIcon, {
+          name: "info-alert",
+          size: RD_TOUCH ? 16 : 12
+        }), l);
+      }));
+    }
+    const cls = 'ds-segmented' + (size === 'touch' ? ' ds-segmented--touch' : '') + (variant === 'raised' ? ' ds-segmented--raised' : '');
     return React.createElement("div", {
       ref: box,
       className: cls,
@@ -10844,8 +10948,60 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       cat: null,
       label: null
     }];
+    const gapPx = RD_TOUCH ? 8 : 12;
     const gap = RD_TOUCH ? 'var(--sd-spacing-2)' : 'var(--sd-spacing-3)';
+    const shown = g => options.filter(o => rdOptionOn(o) && (!g.cat || o.cat === g.cat) && (!keys || keys.includes(o.key)));
+    const wrap = React.useRef(null);
+    const nat = React.useRef({});
+    const sig = gs.map(g => shown(g).map(o => o.key + o.label).join(',')).join('|');
+    const [modes, setModes] = useState(null);
+    useLayoutEffect(() => {
+      nat.current = {};
+      setModes(null);
+    }, [sig]);
+    useLayoutEffect(() => {
+      const el = wrap.current;
+      if (!el || inline) return undefined;
+      const measure = () => {
+        const W = el.clientWidth;
+        if (!W) return;
+        const next = gs.map((g, gi) => {
+          const box = el.querySelector('[data-pm-box="' + gi + '"]');
+          if (!box) return null;
+          if (!nat.current[gi]) {
+            const ws = [...box.querySelectorAll('button')].map(b => b.offsetWidth);
+            if (!ws.length || ws.some(w => !w)) return null;
+            nat.current[gi] = {
+              total: ws.reduce((a, b) => a + b, 0) + gapPx * (ws.length - 1),
+              max: Math.max(...ws),
+              n: ws.length
+            };
+          }
+          const m = nat.current[gi];
+          const labelW = g.label ? 100 + gapPx : 0;
+          const perRow = Math.max(1, Math.floor((W + gapPx) / (m.max + gapPx)));
+          const rows = Math.ceil(m.n / perRow);
+          return {
+            beside: labelW + m.total + 24 <= W,
+            cols: Math.ceil(m.n / rows)
+          };
+        });
+        if (next.some(x => x && !x.beside)) next.forEach((x, i) => {
+          if (x) next[i] = {
+            beside: false,
+            cols: x.cols
+          };
+        });
+        setModes(prev => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+      };
+      measure();
+      if (typeof ResizeObserver === 'undefined') return undefined;
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, [sig, inline]);
     return (React.createElement("div", {
+        ref: wrap,
         role: "group",
         "aria-label": ariaLabel,
         style: {
@@ -10856,41 +11012,93 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
             flexShrink: 0
           } : {})
         }
-      }, gs.map(g => React.createElement("div", {
-        key: g.cat || 'all',
-        style: {
-          display: 'flex',
-          alignItems: 'center',
-          gap,
-          flexWrap: inline ? 'nowrap' : 'wrap'
-        }
-      }, g.label && React.createElement("span", {
-        style: {
-          fontSize: 12,
-          fontWeight: 600,
-          letterSpacing: '0.05em',
-          textTransform: 'uppercase',
-          color: 'var(--sd-colour-text-secondary)',
-          width: 100,
-          flexShrink: 0,
-          whiteSpace: 'nowrap'
-        }
-      }, g.label), options.filter(o => rdOptionOn(o) && (!g.cat || o.cat === g.cat) && (!keys || keys.includes(o.key))).map(o => {
-        const sel = on.includes(o.key);
-        return React.createElement("button", {
-          key: o.key,
-          type: "button",
-          "aria-pressed": sel,
-          onClick: () => toggle(o.key),
-          className: 'rd-pill' + (RD_TOUCH ? ' rd-pill--touch' : ''),
-          style: RD_TOUCH ? {
-            height: RD_TOUCH_PX
-          } : undefined
-        }, sel && React.createElement(SdIcon, {
-          name: "tick",
-          size: RD_TOUCH ? 16 : 12
-        }), o.label);
-      }))))
+      }, gs.map((g, gi) => {
+        const md = !inline && modes && modes[gi];
+        const stacked = !!(md && !md.beside);
+        const grid = stacked && md.cols > 1;
+        return React.createElement("div", {
+          key: g.cat || 'all',
+          style: {
+            display: 'flex',
+            alignItems: stacked ? 'stretch' : 'flex-start',
+            gap: stacked ? 6 : gap,
+            flexWrap: stacked ? 'nowrap' : 'wrap',
+            flexDirection: stacked ? 'column' : 'row',
+            ...(stacked && gi ? {
+              marginTop: 8
+            } : {}),
+            ...(inline ? {
+              flexWrap: 'nowrap',
+              alignItems: 'center'
+            } : {})
+          }
+        }, g.label && React.createElement("span", {
+          style: {
+            fontSize: 12,
+            fontWeight: 600,
+            letterSpacing: '0.05em',
+            textTransform: 'uppercase',
+            color: 'var(--sd-colour-text-secondary)',
+            ...(stacked ? {
+              lineHeight: '16px'
+            } : {
+              width: 100,
+              height: RD_TOUCH ? RD_TOUCH_PX : RD_CTL_PX
+            }),
+            flexShrink: 0,
+            whiteSpace: 'nowrap',
+            display: 'inline-flex',
+            alignItems: 'center'
+          }
+        }, g.label), React.createElement("div", {
+          "data-pm-box": gi,
+          style: grid ? {
+            display: 'grid',
+            gridTemplateColumns: 'repeat(' + md.cols + ', minmax(0, 1fr))',
+            gap
+          } : {
+            display: 'flex',
+            alignItems: 'center',
+            gap,
+            flexWrap: inline ? 'nowrap' : 'wrap',
+            ...(g.label && !stacked ? {
+              flex: '1 1 220px',
+              minWidth: 0
+            } : inline ? {} : {
+              flex: '1 1 auto',
+              minWidth: 0
+            })
+          }
+        }, (() => {
+          const list = shown(g);
+          return list.map((o, oi) => {
+            const sel = on.includes(o.key);
+            const lone = grid && oi === list.length - 1 && list.length % md.cols === 1;
+            return React.createElement("button", {
+              key: o.key,
+              type: "button",
+              "aria-pressed": sel,
+              onClick: () => toggle(o.key),
+              className: 'rd-pill' + (RD_TOUCH ? ' rd-pill--touch' : ''),
+              style: {
+                ...(RD_TOUCH ? {
+                  height: RD_TOUCH_PX
+                } : null),
+                ...(grid ? {
+                  width: '100%',
+                  justifyContent: 'center'
+                } : null),
+                ...(lone ? {
+                  gridColumn: '1 / -1'
+                } : null)
+              }
+            }, sel && React.createElement(SdIcon, {
+              name: "tick",
+              size: RD_TOUCH ? 16 : 12
+            }), o.label);
+          });
+        })()));
+      }))
     );
   }
   const RD_NAPPY_QUICK = ['dry', 'wet', 'soiled'];
@@ -11597,7 +11805,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     meta
   }) {
     const uid = React.useId();
-    const rail = RD_OBS_RAIL && !stacked;
+    const rail = RD_OBS_RAIL;
     const rows = [];
     RD_SLEEP_CHECKS.forEach(k => {
       const id = `${uid}-${k.key}`;
@@ -11685,17 +11893,19 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       label: short[f.key] || f.label,
       id: `${uid}-${f.key}`,
       caption: f.help,
-      group: React.createElement(RdAnswerPills, {
+      group: React.createElement(RdAnswerRail, {
         ariaLabel: f.label,
         opts: yn,
         cur: (setup || {})[f.key],
         onPick: v => onChange(f.key, v)
-      })
+      }),
+      h: RD_RAIL_ROW_H
     }));
     rows.push({
       key: 'bedding',
       label: bed.label,
       id: `${uid}-bedding`,
+      h: RD_RAIL_ROW_H,
       group: React.createElement("div", {
         style: {
           display: 'flex',
@@ -11704,7 +11914,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           gap: 6,
           minWidth: 0
         }
-      }, React.createElement(RdAnswerPills, {
+      }, React.createElement(RdAnswerRail, {
         labelId: `${uid}-bedding`,
         opts: bed.quick.map(q => ({
           key: q,
@@ -12674,7 +12884,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const inScope = it => scope === 'all' || it.type === scope;
     const byName = it => !want || it.name.toLowerCase().includes(want);
     const pool = source === 'menu' ? RD_ITEMS.filter(it => it.menu === slot) : RD_ITEMS;
-    const hits = source === 'menu' ? pool.slice().sort(rdByName) : pool.filter(it => inScope(it) && byName(it)).sort(rdByName);
+    const hits = source === 'menu' ? pool.filter(byName).sort(rdByName) : pool.filter(it => inScope(it) && byName(it)).sort(rdByName);
     const elsewhere = source === 'items' && want ? RD_ITEMS.filter(it => !inScope(it) && byName(it)).length : 0;
     const pickedTyped = picked.filter(p => p.typed);
     const known = !!want && [...RD_ITEMS, ...pickedTyped, ...taken.filter(t => t.typed)].some(it => it.name.toLowerCase() === want);
@@ -12870,7 +13080,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       value: source,
       onChange: chooseSource,
       ariaLabel: "Menus or items"
-    })), source === 'items' && React.createElement(React.Fragment, null, React.createElement("div", {
+    })), source === 'items' && React.createElement("div", {
       style: {
         alignSelf: 'flex-start',
         maxWidth: '100%'
@@ -12880,10 +13090,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       value: scope,
       onChange: setScope,
       ariaLabel: "Type"
-    })), React.createElement("div", {
+    })), !(source === 'menu' && !hasMenu) && React.createElement("div", {
       onKeyDown: e => {
         if (e.key !== 'Enter') return;
-        if (typedName && !known && !hits.length) {
+        if (source === 'items' && typedName && !known && !hits.length) {
           e.preventDefault();
           openOwn();
         } else if (picked.length) {
@@ -12895,9 +13105,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       value: q,
       onChange: setQ,
       count: hits.length,
-      placeholder: "Search, or type an item",
+      placeholder: source === 'menu' ? 'Search the menu' : 'Search, or type an item',
       compact: phone
-    })))), React.createElement("div", {
+    }))), React.createElement("div", {
       style: {
         flex: 1,
         minHeight: 0,
@@ -12947,13 +13157,27 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         fontSize: 'var(--sd-font-size-sm)',
         color: sub
       }
-    }, "Nothing on the list under this type."), source === 'menu' && hasMenu && !hits.length && React.createElement("span", {
+    }, "Nothing on the list under this type."), source === 'menu' && hasMenu && !hits.length && React.createElement("div", {
       style: {
         padding: '14px 10px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+        alignItems: 'flex-start'
+      }
+    }, React.createElement("span", {
+      style: {
         fontSize: 'var(--sd-font-size-sm)',
         color: sub
       }
-    }, "Nothing on the menu."), source === 'items' && pickedTyped.map(it => row(it, `t-${it.name}`)), source === 'items' && !adding && React.createElement("button", {
+    }, want ? 'Nothing on the menu matches.' : 'Nothing on the menu.'), !!want && React.createElement(RdOutBtn, {
+      xs: true,
+      glyph: "list",
+      onClick: () => {
+        setSource('items');
+        setAdding(false);
+      }
+    }, "Search all items")), source === 'items' && pickedTyped.map(it => row(it, `t-${it.name}`)), source === 'items' && !adding && React.createElement("button", {
       type: "button",
       onClick: openOwn,
       className: "fp-row",
@@ -13302,7 +13526,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     onPickSwap,
     onSwapEdit,
     onUnswap,
-    onNone
+    onNone,
+    onLeave
   }) {
     const sub = 'var(--sd-colour-text-secondary)';
     const first = c.name.split(' ')[0];
@@ -13424,13 +13649,21 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         items: sw ? [{
           label: `Back to ${x.name}`,
           onClick: () => onUnswap(x.id)
-        }] : [...(own != null ? [{
+        }, ...(onLeave ? [{
+          label: `Remove ${first} from this meal`,
+          danger: true,
+          onClick: onLeave
+        }] : [])] : [...(own != null ? [{
           label: 'Same as everyone',
           onClick: () => onQty(x.id, undefined)
         }] : []), {
-          label: 'Something else',
+          label: 'Swap for another item',
           onClick: () => onPickSwap(x.id)
-        }]
+        }, ...(onLeave ? [{
+          label: `Remove ${first} from this meal`,
+          danger: true,
+          onClick: onLeave
+        }] : [])]
       });
       return React.createElement("div", {
         key: x.id,
@@ -14106,7 +14339,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           slot: slot,
           phone: phone,
           single: !!sw,
-          title: sw ? `Something else for ${sw.name.split(' ')[0]}` : undefined,
+          title: sw ? `Swap for another item, ${sw.name.split(' ')[0]}` : undefined,
           taken: sw ? [] : items,
           kids: sw ? [sw] : included.map(r => people.find(x => x.id === r.id)),
           onDone: addItems,
@@ -14679,7 +14912,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           }
         });
         const tidy = (eventKey === 'sun' || eventKey === 'meal' || eventKey === 'nappy') && !single && !advancedOn;
-        const leaveEl = !single && (eventKey === 'meal' && tidy ? React.createElement(RdMore, {
+        const leaveEl = !single && (eventKey === 'meal' && tidy ? items.length > 0 ? null : React.createElement(RdMore, {
           key: "leave",
           ariaLabel: `More for ${c.name}`,
           items: [{
@@ -14821,7 +15054,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           }),
           onSwapEdit: (itemId, patch) => childSwapEdit(r.id, itemId, patch),
           onUnswap: itemId => childUnswap(r.id, itemId),
-          onNone: on => childNone(r.id, on)
+          onNone: on => childNone(r.id, on),
+          onLeave: () => leaveOut(r.id)
         }), hasState && narrow && React.createElement("div", {
           key: "found",
           style: {
@@ -14908,10 +15142,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
               alignItems: 'center',
               gap: 'var(--sd-spacing-3)',
               flex: '1 1 0',
-              minWidth: 0,
+              minWidth: headCtl ? 184 : 0,
               cursor: canToggle ? 'pointer' : undefined
             }
-          }, React.createElement("span", {
+          }, "   ", React.createElement("span", {
             style: {
               display: 'flex',
               flexShrink: 0,
@@ -16020,7 +16254,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     value,
     onChange,
     max,
-    ariaLabel
+    ariaLabel,
+    disabled = false
   }) {
     const ref = React.useRef(null);
     const [focused, setFocused] = useState(false);
@@ -16034,7 +16269,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       } catch (_) {}
     };
     return React.createElement("label", {
-      onClick: open,
+      onClick: disabled ? undefined : open,
       style: {
         display: 'inline-flex',
         alignItems: 'center',
@@ -16042,12 +16277,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         height: 44,
         padding: '0 14px',
         boxSizing: 'border-box',
-        cursor: 'pointer',
+        cursor: disabled ? 'default' : 'pointer',
         borderRadius: 'var(--sd-radius-full)',
         whiteSpace: 'nowrap',
         border: `2px solid ${value ? 'var(--sd-colour-action-primary)' : 'var(--sd-colour-border-default)'}`,
-        background: value ? 'var(--sd-colour-surface-cyan)' : 'var(--sd-colour-surface-default)',
-        color: value ? 'var(--sd-colour-action-primary)' : 'var(--sd-colour-text-secondary)'
+        background: disabled ? 'var(--sd-colour-surface-grey)' : value ? 'var(--sd-colour-surface-cyan)' : 'var(--sd-colour-surface-default)',
+        color: value ? 'var(--sd-colour-action-primary)' : 'var(--sd-colour-text-secondary)',
+        opacity: disabled ? 0.6 : 1
       }
     }, React.createElement(SdIcon, {
       name: "calendar",
@@ -16064,6 +16300,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       value: value || '',
       max: max,
       "aria-label": ariaLabel,
+      disabled: disabled,
       onChange: e => onChange(e.target.value),
       onFocus: () => setFocused(true),
       onBlur: () => setFocused(false),
@@ -16075,7 +16312,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         background: 'transparent',
         color: value || focused ? 'inherit' : 'transparent',
         padding: 0,
-        cursor: 'pointer'
+        cursor: disabled ? 'default' : 'pointer'
       }
     }), !value && !focused && React.createElement("span", {
       "aria-hidden": "true",
@@ -16719,27 +16956,21 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }
     }, React.createElement(RdLabel, {
       req: true
-    }, "Medication"), React.createElement("button", {
-      type: "button",
-      onClick: () => setStep('pick'),
-      className: "fp-btn",
-      "aria-label": `Medication — ${chosen ? chosen.label : 'none chosen'}. Change`,
+    }, "Medication"), React.createElement("span", {
+      "aria-label": `Medication — ${chosen ? chosen.label : 'none chosen'}`,
       style: {
-        all: 'unset',
         boxSizing: 'border-box',
-        cursor: 'pointer',
         alignSelf: 'flex-start',
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 8,
         height: 44,
         padding: '0 14px',
         maxWidth: '100%',
+        minWidth: 0,
         borderRadius: 'var(--sd-radius-lg)',
-        border: '1px solid var(--sd-colour-border-default)',
-        background: 'var(--sd-colour-surface-default)',
+        background: 'var(--sd-colour-surface-grey)',
         fontSize: 14.5,
-        fontWeight: 700,
+        fontWeight: 600,
         color: chosen ? 'var(--sd-colour-text-primary)' : 'var(--sd-colour-text-secondary)'
       }
     }, React.createElement("span", {
@@ -16749,15 +16980,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         textOverflow: 'ellipsis',
         whiteSpace: 'nowrap'
       }
-    }, chosen ? chosen.label : 'Choose a medication'), React.createElement("span", {
-      style: {
-        color: 'var(--sd-colour-text-secondary)',
-        display: 'inline-flex'
-      }
-    }, React.createElement(SdIcon, {
-      name: "chevron-right",
-      size: 14
-    }))), pick === RD_MED_OTHER && React.createElement("input", {
+    }, chosen ? chosen.label : 'Choose a medication')), pick === RD_MED_OTHER && React.createElement("input", {
       className: "fp-input",
       autoFocus: true,
       type: "text",
@@ -17092,18 +17315,21 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       style: {
         display: 'flex',
         alignItems: 'center',
-        gap: 14
+        flexWrap: 'wrap',
+        columnGap: 18
       }
-    }, expiryNone ? React.createElement(RdFixed, null, "None on the label") : React.createElement(RdMonthField, {
-      value: expiryMonth,
+    }, React.createElement(RdMonthField, {
+      value: expiryNone ? '' : expiryMonth,
       onChange: setExpiry,
       max: monthKey(rdAddDays(RD_TODAY, 5 * 365)),
-      ariaLabel: "Medicine expiry month"
-    }), React.createElement(RdOutBtn, {
-      xs: true,
-      glyph: "calendar",
-      onClick: () => setExpiry(expiryNone ? '' : 'none')
-    }, expiryNone ? 'Add a date' : 'No date on it')), hint('expiry', 'Needed — read it off the label, or say there isn’t one.'), medExpired && React.createElement("div", {
+      ariaLabel: "Medicine expiry month",
+      disabled: expiryNone
+    }), React.createElement(RdCheckRow, {
+      on: expiryNone,
+      onToggle: () => setExpiry(expiryNone ? '' : 'none'),
+      label: "No date on the label",
+      ariaLabel: "There is no expiry date on the label"
+    })), hint('expiry', 'Needed — read it off the label, or say there isn’t one.'), medExpired && React.createElement("div", {
       style: {
         display: 'flex',
         gap: 11,
@@ -17217,10 +17443,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         ...gapBox('part')
       }
     }, React.createElement(RdLabel, null, "Outcome"), React.createElement(RdSegmented, {
-      options: ['Given', 'Part dose'],
+      options: [['Given', 'Full dose'], ['Part dose', 'Part dose']],
       value: outcome,
       onChange: setOutcome,
-      ariaLabel: "Dose outcome"
+      ariaLabel: "Full dose or part dose"
     }), outcome === 'Part dose' && React.createElement("label", {
       style: {
         display: 'flex',
@@ -17256,7 +17482,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }
     }, unit, Number(amt) > 0 ? ` · of ${rdDoseText(amt, unit)}` : '')), gap('part') && React.createElement("span", {
       style: RD_MED_ERR
-    }, Number(partAmount) > 0 ? 'A part dose is less than the full dose — choose Given if it was all of it.' : 'Needed — “part dose” without an amount isn’t a record.'))), React.createElement("span", {
+    }, Number(partAmount) > 0 ? 'A part dose is less than the full dose — choose Full dose if it was all of it.' : 'Needed — “part dose” without an amount isn’t a record.'))), React.createElement("span", {
       id: "rd-med-f-reminder",
       style: {
         display: 'flex',
@@ -17281,7 +17507,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         fontWeight: 600,
         color: 'var(--sd-colour-text-secondary)'
       }
-    }, "The app will remind you at this time. It is a reminder only: it does not say when the next dose is due."), hint('reminder', 'Needed — the time to be reminded, or choose No.')), React.createElement("label", {
+    }, "The app will remind you at this time. It is only a reminder."), hint('reminder', 'Needed — the time to be reminded, or choose No.')), React.createElement("label", {
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -17971,10 +18197,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
   const RD_INC_POLICY = {
     draftsSeen: 'everyone'
   };
-  const RD_INC_AREAS = {
-    front: [['head', 'Head'], ['face', 'Face'], ['neck', 'Neck'], ['chest', 'Chest'], ['tummy', 'Tummy'], ['arm-r', 'Right arm'], ['arm-l', 'Left arm'], ['hand-r', 'Right hand'], ['hand-l', 'Left hand'], ['leg-r', 'Right leg'], ['leg-l', 'Left leg'], ['foot-r', 'Right foot'], ['foot-l', 'Left foot']],
-    back: [['head', 'Back of head'], ['neck', 'Neck'], ['upper', 'Upper back'], ['lower', 'Lower back'], ['bottom', 'Bottom'], ['arm-r', 'Right arm'], ['arm-l', 'Left arm'], ['hand-r', 'Right hand'], ['hand-l', 'Left hand'], ['leg-r', 'Right leg'], ['leg-l', 'Left leg'], ['foot-r', 'Right foot'], ['foot-l', 'Left foot']]
-  };
   const RD_INC_ZONES = [{
     k: 'head',
     g: [54, 2, 52, 56]
@@ -18049,14 +18271,14 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     pad: z.pad != null ? z.pad : 5,
     area: z.p ? `${z.k}-${side === 'front' === (z.p === 'l') ? 'r' : 'l'}` : z.k
   }));
-  const rdIncAreaLabel = (side, area) => {
-    const hit = (RD_INC_AREAS[side] || []).find(a => a[0] === area);
-    return hit ? hit[1] : null;
+  const rdIncMarkValid = (side, area) => rdIncZones(side).some(z => z.area === area);
+  const rdIncMarks = (body, side) => (body || []).filter(m => String(m).startsWith(`${side}:`) && rdIncMarkValid(side, String(m).slice(side.length + 1)));
+  const rdIncBodyText = body => {
+    const f = rdIncMarks(body, 'front').length,
+      k = rdIncMarks(body, 'back').length;
+    if (!f && !k) return '';
+    return [f ? `${f} marked on the front` : null, k ? `${k} ${f ? '' : 'marked '}on the back` : null].filter(Boolean).join(' · ');
   };
-  const rdIncBodyText = body => ['front', 'back'].map(side => {
-    const names = (body || []).filter(m => String(m).startsWith(`${side}:`)).map(m => rdIncAreaLabel(side, String(m).slice(side.length + 1))).filter(Boolean);
-    return names.length ? `${side === 'front' ? 'Front' : 'Back'}: ${names.map(n => n.toLowerCase()).join(', ')}` : null;
-  }).filter(Boolean).join(' · ');
   const rdIncIso = on => {
     const d = rdAddDays(RD_TODAY, -on);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -18794,31 +19016,20 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }
     return () => made.forEach(n => n.removeAttribute('inert'));
   }
-  function RdIncBody({
-    value,
-    onChange
+  function RdIncFigure({
+    side,
+    marks,
+    onToggle,
+    readOnly = false,
+    maxWidth = 190
   }) {
-    const [side, setSide] = useState('front');
-    const on = area => value.includes(`${side}:${area}`);
-    const flip = area => {
-      const k = `${side}:${area}`;
-      onChange(value.includes(k) ? value.filter(v => v !== k) : [...value, k]);
-    };
     const pc = (n, of) => `${n / of * 100}%`;
-    const chips = value.map(m => {
-      const i = String(m).indexOf(':');
-      const sd = String(m).slice(0, i);
-      const label = rdIncAreaLabel(sd, String(m).slice(i + 1));
-      return label ? {
-        m,
-        text: `${sd === 'front' ? 'Front' : 'Back'} · ${label}`
-      } : null;
-    }).filter(Boolean);
+    const word = side === 'front' ? 'Front' : 'Back';
     const edge = {
       position: 'absolute',
       top: pc(54, 290),
-      width: 22,
-      height: 22,
+      width: readOnly ? 16 : 22,
+      height: readOnly ? 16 : 22,
       borderRadius: '50%',
       boxSizing: 'border-box',
       border: '1.5px solid var(--sd-colour-border-strong)',
@@ -18826,40 +19037,31 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      fontSize: 11.5,
+      fontSize: readOnly ? 9.5 : 11.5,
       fontWeight: 700,
       color: RD_INC_SUB
     };
+    const zones = rdIncZones(side);
     return React.createElement("div", {
       style: {
+        flex: '1 1 0',
+        minWidth: 0,
+        maxWidth,
         display: 'flex',
         flexDirection: 'column',
-        gap: 14
+        alignItems: 'stretch',
+        gap: 6
       }
-    }, React.createElement(RdSegmented, {
-      options: [['front', 'Front'], ['back', 'Back']],
-      value: side,
-      onChange: setSide,
-      ariaLabel: "Front or back of the body"
-    }), React.createElement("div", {
+    }, React.createElement("span", {
       style: {
-        display: 'flex',
-        gap: 22,
-        flexWrap: 'wrap-reverse',
-        alignItems: 'flex-start'
+        textAlign: 'center',
+        fontSize: readOnly ? 12 : 13,
+        fontWeight: 700,
+        color: RD_INC_SUB
       }
-    }, React.createElement("div", {
-      style: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
-        flexShrink: 0,
-        width: 200,
-        maxWidth: '100%'
-      }
-    }, React.createElement("div", {
+    }, word), React.createElement("div", {
       role: "group",
-      "aria-label": `${side === 'front' ? 'Front' : 'Back'} of the body`,
+      "aria-label": `${word} of the body`,
       style: {
         position: 'relative',
         width: '100%',
@@ -18890,83 +19092,120 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         border: '1.5px solid var(--sd-colour-border-default)',
         boxSizing: 'border-box'
       }
-    }), rdIncZones(side).map(z => {
+    }), zones.map((z, zi) => {
       const [x, y, w, h] = z.g;
-      const H = z.pad;
+      const H = readOnly ? 0 : z.pad;
       const base = z.area.split('-')[0];
       const r = ['chest', 'upper', 'tummy', 'lower', 'bottom'].includes(base) ? 14 : Math.min(w, h) / 2;
-      const label = rdIncAreaLabel(side, z.area);
-      const sel = on(z.area);
+      const sel = marks.includes(`${side}:${z.area}`);
+      const shape = {
+        position: 'absolute',
+        left: pc(H, w + 2 * H),
+        right: pc(H, w + 2 * H),
+        top: pc(H, h + 2 * H),
+        bottom: pc(H, h + 2 * H),
+        boxSizing: 'border-box',
+        borderRadius: `${r / w * 100}% / ${r / h * 100}%`,
+        background: sel ? 'var(--sd-colour-surface-red)' : 'var(--sd-colour-surface-grey)',
+        border: sel ? '2px solid var(--sd-colour-feedback-error-default)' : '1.5px solid var(--sd-colour-border-strong)'
+      };
+      const box = {
+        left: pc(x - H, 160),
+        top: pc(y - H, 290),
+        width: pc(w + 2 * H, 160),
+        height: pc(h + 2 * H, 290)
+      };
+      if (readOnly) return React.createElement("span", {
+        key: z.area,
+        "aria-hidden": "true",
+        style: {
+          position: 'absolute',
+          ...box
+        }
+      }, React.createElement("span", {
+        style: shape
+      }));
       return React.createElement("button", {
         key: z.area,
         type: "button",
         "aria-pressed": sel,
-        "aria-label": `${side === 'front' ? 'Front' : 'Back'}, ${String(label).toLowerCase()}`,
-        onClick: () => flip(z.area),
+        "aria-label": `${word} of the body, place ${zi + 1}`,
+        onClick: () => onToggle(`${side}:${z.area}`),
         className: "fp-btn",
         style: {
           all: 'unset',
           position: 'absolute',
           cursor: 'pointer',
           boxSizing: 'border-box',
-          left: pc(x - H, 160),
-          top: pc(y - H, 290),
-          width: pc(w + 2 * H, 160),
-          height: pc(h + 2 * H, 290),
+          ...box,
           borderRadius: 10
         }
       }, React.createElement("span", {
         "aria-hidden": "true",
-        style: {
-          position: 'absolute',
-          left: pc(H, w + 2 * H),
-          right: pc(H, w + 2 * H),
-          top: pc(H, h + 2 * H),
-          bottom: pc(H, h + 2 * H),
-          boxSizing: 'border-box',
-          borderRadius: `${r / w * 100}% / ${r / h * 100}%`,
-          background: sel ? 'var(--sd-colour-surface-red)' : 'var(--sd-colour-surface-grey)',
-          border: sel ? '2px solid var(--sd-colour-feedback-error-default)' : '1.5px solid var(--sd-colour-border-strong)'
-        }
+        style: shape
       }));
-    })), React.createElement("span", {
+    })));
+  }
+  function RdIncBody({
+    value,
+    onChange
+  }) {
+    const flip = k => onChange(value.includes(k) ? value.filter(v => v !== k) : [...value, k]);
+    const marked = rdIncBodyText(value);
+    const sub = RD_INC_SUB;
+    return React.createElement("div", {
       style: {
-        fontSize: 11.5,
-        color: RD_INC_SUB
-      }
-    }, "R and L are the child\u2019s right and left.")), React.createElement("div", {
-      style: {
-        flex: '1 1 160px',
-        minWidth: 0,
         display: 'flex',
         flexDirection: 'column',
-        gap: 8,
-        paddingTop: 4
+        gap: 14
       }
-    }, chips.length === 0 ? React.createElement("span", {
+    }, React.createElement("div", {
+      style: {
+        display: 'flex',
+        gap: 'clamp(12px, 4vw, 28px)',
+        justifyContent: 'center',
+        alignItems: 'flex-start'
+      }
+    }, React.createElement(RdIncFigure, {
+      side: "front",
+      marks: value,
+      onToggle: flip
+    }), React.createElement(RdIncFigure, {
+      side: "back",
+      marks: value,
+      onToggle: flip
+    })), React.createElement("span", {
+      style: {
+        textAlign: 'center',
+        fontSize: 11.5,
+        color: sub
+      }
+    }, "R and L are the child\u2019s right and left."), React.createElement("div", {
+      style: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: 10,
+        minHeight: 44
+      }
+    }, marked ? React.createElement(React.Fragment, null, React.createElement("span", {
+      role: "status",
+      style: {
+        fontSize: 13.5,
+        fontWeight: 600
+      }
+    }, marked), React.createElement(RdOutBtn, {
+      xs: true,
+      glyph: "close",
+      onClick: () => onChange([])
+    }, "Clear marks")) : React.createElement("span", {
       style: {
         fontSize: 13,
         lineHeight: 1.45,
-        color: RD_INC_SUB
+        color: sub
       }
-    }, "Tap the places on the body that were hurt. You can switch between the front and the back.") : React.createElement("span", {
-      style: {
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: 6
-      }
-    }, chips.map(c => React.createElement("button", {
-      key: c.m,
-      type: "button",
-      "aria-label": `Take off ${c.text}`,
-      onClick: () => onChange(value.filter(v => v !== c.m)),
-      className: "ds-selection-pill ds-selection-pill--selected"
-    }, React.createElement("span", {
-      className: "ds-selection-pill__label"
-    }, c.text), React.createElement(SdIcon, {
-      name: "close",
-      size: 13
-    })))))));
+    }, "Tap the places on the body that were hurt. Tap a place again to take its mark off.")));
   }
   function RdIncNaturePicker({
     value,
@@ -19148,7 +19387,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         style: {
           flex: 1
         }
-      }, React.createElement(RdLabel, null, value.length > 1 ? `Contact ${i + 1}` : 'Who you told or tried to reach')), (value.length > 1 || c.name.trim() || c.role) && removing !== i && React.createElement(RdTextAction, {
+      }, React.createElement(RdLabel, null, value.length > 1 ? `Attempt ${i + 1}` : 'Who you told or tried to reach')), (value.length > 1 || c.name.trim() || c.role) && removing !== i && React.createElement(RdTextAction, {
         danger: true,
         onClick: () => c.name.trim() ? setRemoving(i) : remove(i)
       }, "Remove")), removing === i && React.createElement("div", {
@@ -19231,13 +19470,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           flexDirection: 'column',
           gap: 6
         }
-      }, React.createElement(RdLabel, null, "Did you get through?"), React.createElement(RdSegmented, {
-        options: [['yes', 'Got through'], ['no', 'Didn’t get through']],
+      }, React.createElement(RdLabel, null, "Successfully contacted"), React.createElement(RdSegmented, {
+        options: [['yes', 'Yes'], ['no', 'No']],
         value: c.ok === true ? 'yes' : c.ok === false ? 'no' : null,
         onChange: k => setAt(i, {
           ok: k === 'yes'
         }),
-        ariaLabel: "Did you get through to them"
+        ariaLabel: "Successfully contacted"
       }), bad && c.ok === null && React.createElement("span", {
         role: "alert",
         style: RD_INC_NEED
@@ -19264,7 +19503,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }, React.createElement(SdIcon, {
       name: "add",
       size: 16
-    }), "Add another contact"));
+    }), "Add another attempt"));
   }
   function RdIncSummary({
     rec,
@@ -19336,20 +19575,47 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }
     }, rows));
     const body = rdIncBodyText(rec.body);
-    const told = (rec.contacts || []).map((c, i) => row(`c${i}`, (rec.contacts || []).length > 1 ? `Contact ${i + 1}` : 'Contact', React.createElement(React.Fragment, null, c.name, c.role && c.role !== 'Other' ? ` (${c.role.toLowerCase()})` : '', React.createElement("span", {
+    const told = (rec.contacts || []).map((c, i) => row(`c${i}`, (rec.contacts || []).length > 1 ? `Attempt ${i + 1}` : 'Contact', React.createElement(React.Fragment, null, c.name, c.role && c.role !== 'Other' ? ` (${c.role.toLowerCase()})` : '', React.createElement("span", {
       style: {
         display: 'block',
         fontWeight: 500,
         color: RD_INC_SUB
       }
-    }, rdIncWhen(c), " \xB7 ", c.ok === true ? 'got through' : c.ok === false ? 'did not get through' : 'not answered'))));
+    }, rdIncWhen(c), " \xB7 Successfully contacted: ", c.ok === true ? 'Yes' : c.ok === false ? 'No' : 'not answered'))));
     return React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
         gap: 24
       }
-    }, section('The incident', 0, [row('kind', 'Kind', rdIncNatureText(rec)), body && row('body', 'On the body', body), row('when', 'When', rdIncWhen(rec)), row('where', 'Where', rec.place)].filter(Boolean)), section('The account', 0, [row('circ', 'What happened', rec.circ), ask.cause && rec.cause && row('cause', 'What caused it', rec.cause), ask.symp && rec.symp && row('symp', 'Symptoms', rec.symp), ask.missing && rec.missing && row('missing', 'Missing', rec.missing), ask.removed && rec.removed && row('removed', 'Taken or locked', rec.removed)].filter(Boolean)), section('What was done', 1, [row('action', 'Action taken', rec.action), row('prevent', 'To prevent it', rec.prevent), row('med', 'Medical attention', flag(rec.med.on, rec.med.text)), row('emerg', 'Emergency services', flag(rec.emerg.on, rec.emerg.text))]), section('Who was told', 2, told), rec.notes && React.createElement("div", {
+    }, section('The incident', 0, [row('kind', 'Kind', rdIncNatureText(rec)), body && row('body', 'On the body', React.createElement("span", {
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8
+      }
+    }, React.createElement("span", {
+      style: {
+        display: 'flex',
+        gap: 14,
+        maxWidth: 260
+      }
+    }, React.createElement(RdIncFigure, {
+      side: "front",
+      marks: rec.body,
+      readOnly: true,
+      maxWidth: 110
+    }), React.createElement(RdIncFigure, {
+      side: "back",
+      marks: rec.body,
+      readOnly: true,
+      maxWidth: 110
+    })), React.createElement("span", {
+      style: {
+        fontWeight: 500,
+        color: RD_INC_SUB
+      }
+    }, body))), row('when', 'When', rdIncWhen(rec)), row('where', 'Location', rec.place)].filter(Boolean)), section('The account', 0, [row('circ', 'What happened', rec.circ), ask.cause && rec.cause && row('cause', 'What caused it', rec.cause), ask.symp && rec.symp && row('symp', 'Symptoms', rec.symp), ask.missing && rec.missing && row('missing', 'Missing', rec.missing), ask.removed && rec.removed && row('removed', 'Taken or locked', rec.removed)].filter(Boolean)), section('What was done', 1, [row('action', 'Action taken', rec.action), row('prevent', 'To prevent it', rec.prevent), row('med', 'Medical attention', flag(rec.med.on, rec.med.text)), row('emerg', 'Emergency services', flag(rec.emerg.on, rec.emerg.text))]), section('Who was told', 2, told), rec.notes && React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -20308,7 +20574,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       onChange: w => set(w),
       ariaLabel: "When it happened"
     })), React.createElement(RdIncField, {
-      label: "Where it happened",
+      label: "Location of incident",
       value: f.place,
       onChange: v => set({
         place: v
@@ -20388,7 +20654,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       need: !f.prevent.trim(),
       tried: tried
     }), React.createElement(RdIncFlag, {
-      label: "Medical attention was sought",
+      label: "Medical attention sought from registered practitioner or hospital",
       on: f.med.on,
       onChange: v => set({
         med: {
@@ -20404,7 +20670,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         }
       }),
       detailLabel: "Medical attention",
-      placeholder: "From a doctor or a hospital: who, where, and what they said",
+      placeholder: "The practitioner or hospital: who, where, and what they said",
       tried: tried
     }), React.createElement(RdIncFlag, {
       label: "Emergency services attended",
@@ -21971,11 +22237,21 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     if (!snap || entry.by) rows.push({
       key: 'by',
       label: 'Recorded by',
-      node: entry.by || React.createElement("span", {
+      node: entry.origin === 'family' ? React.createElement(React.Fragment, null, entry.by, React.createElement("span", {
+        style: {
+          color: sub,
+          fontWeight: 500
+        }
+      }, " \xB7 family")) : entry.by || React.createElement("span", {
         style: {
           color: sub
         }
       }, "Not recorded")
+    });
+    if (entry.origin === 'family') rows.push({
+      key: 'where',
+      label: 'Where',
+      node: 'At home'
     });
     if (pending) rows.push({
       key: 'sent',
@@ -28318,7 +28594,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       setIncident(c);
     };
     const [record, setRecord] = useState(null);
-    const openRecord = (child, entry) => setRecord({
+    const [incOpen, setIncOpen] = useState(null);
+    const openRecord = (child, entry) => entry.incId ? setIncOpen(entry.incId) : setRecord({
       childId: child.id,
       kind: entry.kind,
       rid: entry.rid || null,
@@ -28461,27 +28738,32 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         [cur[9]]: gone,
         ...keepPre
       } = c.pre || {};
+      const quiet = via === 'undo' && !(c.corrected || []).includes(cur[9]);
       const nextDay = day.flatMap(e => e === cur ? pre && pre.entry ? [pre.entry] : [] : [e]);
       return {
         ...c,
         ...(dose ? {
           doses: (c.doses || []).filter(x => x.id !== dose.id),
-          deletedDoses: [rdDeletedDose(dose, educator.name), ...(c.deletedDoses || [])]
+          ...(quiet ? null : {
+            deletedDoses: [rdDeletedDose(dose, educator.name), ...(c.deletedDoses || [])]
+          })
         } : null),
         day: nextDay,
-        last: rdLastFrom(nextDay).slice().sort(rdByTime).slice(0, RD_LAST_KEPT),
+        last: quiet ? rdLastFrom(nextDay).slice(0, RD_LAST_KEPT) : rdLastFrom(nextDay).slice().sort(rdByTime).slice(0, RD_LAST_KEPT),
         state: k === 'sleep' && pre ? pre.state : c.state,
         alert: pre && pre.cleared ? pre.cleared : c.alert,
         ...(k === 'sleep' ? rdSleepGone(c, cur) : null),
         pre: keepPre,
         corrected: (c.corrected || []).filter(x => x !== cur[9] && x !== k),
-        audit: [{
-          at: RD_NOW,
-          by: educator.name,
-          action: `Deleted ${RD_EVENT_LABEL[k] || 'Note'} record`,
-          detail: `${said}${by && by !== educator.name ? ` · recorded by ${by}` : ''}`,
-          reason: via === 'undo' ? 'Undone straight after it was recorded' : null
-        }, ...(c.audit || [])]
+        ...(quiet ? null : {
+          audit: [{
+            at: RD_NOW,
+            by: educator.name,
+            action: `Deleted ${RD_EVENT_LABEL[k] || 'Note'} record`,
+            detail: `${said}${by && by !== educator.name ? ` · recorded by ${by}` : ''}`,
+            reason: via === 'undo' ? 'Undone straight after it was recorded' : null
+          }, ...(c.audit || [])]
+        })
       };
     }));
     const attEvent = (kind, at, note, to) => ({
@@ -28967,7 +29249,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         const ev = sheet.event;
         const one = okIds.length === 1 ? roster.find(c => c.id === okIds[0]) : null;
         const who = one ? one.name : `${okIds.length} children`;
-        const beforeP = pending;
         const rids = Object.fromEntries(okIds.map(id => [id, rdNewRid()]));
         const att = RD_BULK[ev].attendance;
         if (att) {
@@ -28986,8 +29267,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         if (!(opts && opts.silent)) {
           const undo = att ? undefined : () => {
             applyDelete(okIds, ev, 'undo', undefined, rids);
-            setPending(beforeP);
-            showToast('Change undone · kept on the audit trail');
+            setPending(q => q.filter(p => !(p.recs && okIds.some(id => p.recs[id] && p.recs[id] === rids[id]))));
+            showToast('Change undone');
           };
           showToast(conn === 'offline' ? `Saved on this device · ${who}` : att ? `${RD_BULK[ev].verb} · ${who}` : `${evLabel} logged for ${who}`, undo);
         }
@@ -29447,7 +29728,31 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         if (conn === 'offline') showToast(`Saved on this device · ${first}`);else showToast(rec.flags.length ? `Recorded · flagged for follow-up · ${first}` : `${rec.outcome === 'Given' ? 'Dose given' : rec.outcome}${rec.on ? ` for ${rec.on === 1 ? 'yesterday' : rdShortDate(rdAddDays(RD_TODAY, -rec.on))}` : ''} · ${first}`);
         if (conn === 'offline') queue(label, 'med', [c.id], rec.at, medRids);
       }
-    }), record && (() => {
+    }), incOpen && (() => {
+      const r = inc.records.find(x => x.id === incOpen);
+      if (!r) return null;
+      return React.createElement(RdIncidentRecord, {
+        rec: r,
+        phone: !isIpad,
+        offline: conn === 'offline',
+        educator: educator,
+        others: educators.filter(e => e.name !== educator.name),
+        onClose: () => setIncOpen(null),
+        onSign: (id, slot, sig) => saveInc(d => ({
+          ...d,
+          records: d.records.map(x => x.id === id ? {
+            ...x,
+            sigs: {
+              ...x.sigs,
+              [slot]: {
+                ...sig,
+                by: educator.name
+              }
+            }
+          } : x)
+        }))
+      });
+    })(), record && (() => {
       const c = roster.find(x => x.id === record.childId) || RD_OTHER.find(x => x.id === record.childId);
       const snap = record.snap || null;
       const entry = snap || (c ? (record.rid ? rdRecordOf(c, record.rid) : null) || (record.doseId ? rdDoseEntry(c, record.doseId) : rdLastOf(c, record.kind)) : null);
@@ -29568,16 +29873,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         offline: conn === 'offline',
         onSleepSetup: RD_SLEEP_SETUP_ON && can('sleepSetup', scope) && roster.some(x => x.id === c.id) ? (key, v) => applySleepSetup(c.id, key, v) : undefined,
         onOpenRecord: entry => openRecord(c, entry),
-        covered: !!record || !!(sheet && sheet.fromProfile),
+        covered: !!record || !!incOpen || !!(sheet && sheet.fromProfile),
         onSign: d.canAttend ? dir => {
           openSign(c, dir);
-          setSheet(sh => sh ? {
-            ...sh,
-            fromProfile: true
-          } : sh);
-        } : undefined,
-        onAbsent: d.canAttend && rdAttOn('absence') ? () => {
-          openBulk('absent', [c.id]);
           setSheet(sh => sh ? {
             ...sh,
             fromProfile: true
