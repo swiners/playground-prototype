@@ -116,7 +116,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     time: 'service',
     timeNever: [],
     del: true,
-    delKinds: ['sleep', 'nappy', 'meal', 'sun', 'note'],
+    delKinds: ['sleep', 'nappy', 'meal', 'sun', 'med', 'note'],
     signedLocked: ['med']
   };
   const rdTimesEditable = () => RD_EVENT_POLICY.time === true || RD_EVENT_POLICY.time === 'service' && (SERVICE.features || {}).eventTimesEditable !== false;
@@ -144,12 +144,14 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         off = true;
       }
     }
+    const del = ok && RD_EVENT_POLICY.del && RD_EVENT_POLICY.delKinds.includes(kind);
     if (locked) {
       why = 'A signed record can’t be changed.';
+      if (del) hint = 'You recorded it, so you can still delete it today.';
     }
     return {
       amend: ok && !locked,
-      del: ok && RD_EVENT_POLICY.del && RD_EVENT_POLICY.delKinds.includes(kind),
+      del,
       why,
       hint,
       offline: off
@@ -689,13 +691,29 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         });
         return;
       }
-      rdSubGroup(inState, grouping, true).forEach(sub => {
-        if (!sub.items.length) return;
+      const subs = rdSubGroup(inState, grouping, true).filter(sub => sub.items.length).map(sub => ({
+        key: `${att.key}-${sub.key}`,
+        label: sub.label,
+        items: rdSortItems(sub.items, sortKey)
+      }));
+      if (!subs.length) return;
+      if (!svcOn('attendance')) {
+        subs.forEach(sub => out.push(sub));
+        return;
+      }
+      if (subs.every(sub => !sub.label)) {
         out.push({
-          key: `${att.key}-${sub.key}`,
-          label: sub.label ? `${att.label} · ${sub.label}` : att.label,
-          items: rdSortItems(sub.items, sortKey)
+          key: att.key,
+          label: att.label,
+          items: subs.flatMap(sub => sub.items)
         });
+        return;
+      }
+      out.push({
+        key: att.key,
+        label: att.label,
+        items: subs.flatMap(sub => sub.items),
+        subs
       });
     });
     return out.filter(g => g.items.length);
@@ -1011,7 +1029,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const base = item && !item.typed ? item.units ? item : rdItemByKey(item.key) : null;
     return base ? base.units : item && RD_TYPE_UNITS[item.type] || RD_ANY_UNITS;
   };
-  const rdNotWord = (type, slot) => type === 'drink' || slot === 'bottle' ? 'drunk' : 'eaten';
+  const rdNotWord = (type, slot) => type === 'drink' || slot === 'bottle' ? 'drunk' : type === 'other' ? 'taken' : 'eaten';
   const rdItemText = i => `${i.name} ${rdUnitText(i.qty, i.unit)}${i.notEaten ? `, not ${rdNotWord(i.type)}` : ''}`;
   const rdMealText = items => (items || []).map(rdItemText).join(' · ');
   const rdMenuFor = slot => RD_ITEMS.filter(i => i.menu === slot);
@@ -1021,6 +1039,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
   const RD_QTY_DEFAULT = true;
   const RD_MEAL_PICK_OPENS = true;
   const RD_MEAL_EVENT_NOTE = false;
+  const RD_MEAL_ITEM_MENU = false;
   const rdStartQty = (unit, slot, item) => !RD_QTY_DEFAULT ? '' : String(unit === 'g' || unit === 'ml' ? rdStep(unit, slot, item) : 1);
   const rdNewItem = (it, slot, id) => {
     const unit = rdUnitsFor(it, slot)[0];
@@ -3897,7 +3916,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     onClose,
     confirm = null,
     freeHandoff = false,
-    reason = 'enter your PIN to take over recording'
+    reason = 'enter your PIN to take over recording',
+    subtitle = 'Records are attributed to whoever is selected here',
+    pinNote = 'Every record you make will be signed with this name.'
   }) {
     const [pending, setPending] = useState(confirm);
     const [pin, setPin] = useState('');
@@ -4044,7 +4065,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         fontWeight: 600,
         color: 'var(--sd-colour-text-secondary)'
       }
-    }, pending ? `${pending.name} · ${reason}` : 'Records are attributed to whoever is selected here')), React.createElement("button", {
+    }, pending ? `${pending.name} · ${reason}` : subtitle)), React.createElement("button", {
       type: "button",
       "aria-label": "Close",
       onClick: onClose,
@@ -4092,7 +4113,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         minHeight: 18,
         color: wrong || lockedNow ? 'var(--sd-colour-feedback-error-default)' : 'var(--sd-colour-text-secondary)'
       }
-    }, lockedNow ? 'PIN locked. Switch educator from the menu to sign in another way.' : wrong ? `Incorrect PIN — ${triesLeft} ${triesLeft === 1 ? 'try' : 'tries'} left` : 'Every record you make will be signed with this name.'), React.createElement("div", {
+    }, lockedNow ? 'PIN locked. Switch educator from the menu to sign in another way.' : wrong ? `Incorrect PIN — ${triesLeft} ${triesLeft === 1 ? 'try' : 'tries'} left` : pinNote), React.createElement("div", {
       style: {
         display: 'grid',
         gridTemplateColumns: 'repeat(3, 1fr)',
@@ -5806,7 +5827,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     sub,
     compact,
     open,
-    onToggle
+    onToggle,
+    context
   }) {
     const narrowed = typeof total === 'number' && total > count;
     const words = React.createElement(React.Fragment, null, React.createElement("span", {
@@ -5815,12 +5837,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       className: "pgc-head__count"
     }, narrowed ? `${count} of ${total}` : count));
     return React.createElement("div", {
-      className: 'pgc-head' + (sub ? ' pgc-head--sub' : '')
+      className: 'pgc-head' + (sub ? ' pgc-head--sub' : '') + (sub && onToggle ? ' pgc-head--nested' : '')
     }, onToggle ? React.createElement("button", {
       type: "button",
       onClick: onToggle,
       "aria-expanded": !!open,
-      className: "pgc-head__toggle"
+      className: "pgc-head__toggle",
+      "aria-label": context ? `${context}, ${label}, ${count}` : undefined
     }, React.createElement("span", {
       "aria-hidden": "true",
       className: "pgc-head__chev"
@@ -5833,33 +5856,48 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       type: "button",
       onClick: action.onClick,
       className: "fp-btn pgc-head__act"
-    }, rdTickA11y(action.state, `${action.label} — ${label}`)), action.label, React.createElement(RdTick, {
+    }, rdTickA11y(action.state, `${action.label} — ${context ? `${context}, ` : ''}${label}`)), action.label, React.createElement(RdTick, {
       state: action.state,
       size: 22
     }))));
   }
   function rdOpenGroups(d, g) {
     const heads = (d.bands ? [] : d.work || []).filter(x => x.label);
+    const subHeads = heads.flatMap(x => (x.subs || []).filter(sub => sub.label));
     if (!heads.length) return {
       groupCount: 0
     };
     const key = g.narrow ? `${g.listKey}|${g.narrow}` : g.listKey;
     const stored = g.openGroups[key];
-    const openSet = g.narrow ? new Set(heads.map(x => x.key).filter(k => !(stored || []).includes(k))) : new Set(stored || (g.grouping === 'attendance' ? ['here'] : []));
+    const openSet = g.narrow ? new Set(heads.map(x => x.key).filter(k => !(stored || []).includes(k))) : new Set(stored || (g.grouping === 'attendance' || subHeads.length ? ['here'] : []));
+    const closedSubs = new Set(g.openGroups[`${key}|sub`] || []);
     const write = open => g.setOpenGroups(m => ({
       ...m,
       [key]: g.narrow ? heads.map(x => x.key).filter(k => !open.has(k)) : [...open]
     }));
+    const writeSubs = closed => g.setOpenGroups(m => ({
+      ...m,
+      [`${key}|sub`]: [...closed]
+    }));
     return {
-      groupCount: heads.length,
+      groupCount: heads.length + subHeads.length,
       groupOpen: k => openSet.has(k),
-      allGroupsOpen: heads.every(x => openSet.has(x.key)),
+      subOpen: k => !closedSubs.has(k),
+      allGroupsOpen: heads.every(x => openSet.has(x.key)) && subHeads.every(x => !closedSubs.has(x.key)),
       toggleGroup: k => {
         const next = new Set(openSet);
         if (next.has(k)) next.delete(k);else next.add(k);
         write(next);
       },
-      setAllGroups: open => write(new Set(open ? heads.map(x => x.key) : []))
+      toggleSub: k => {
+        const next = new Set(closedSubs);
+        if (next.has(k)) next.delete(k);else next.add(k);
+        writeSubs(next);
+      },
+      setAllGroups: open => {
+        write(new Set(open ? heads.map(x => x.key) : []));
+        if (open) writeSubs(new Set());
+      }
     };
   }
   function RdPaneShell({
@@ -9355,7 +9393,22 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           compact: compact,
           open: open,
           onToggle: d.toggleGroup ? () => d.toggleGroup(g.key) : undefined
-        }), open && rows(g.items));
+        }), open && (g.subs ? g.subs.map(sub => {
+          const subOpen = !d.subOpen || d.subOpen(sub.key);
+          return React.createElement("div", {
+            key: sub.key,
+            className: "pgc-sub"
+          }, React.createElement(RdGroupHead, {
+            sub: true,
+            context: g.label,
+            label: sub.label,
+            count: sub.items.length,
+            compact: compact,
+            action: g.subs.length > 1 && d.groupAction ? d.groupAction(sub) : null,
+            open: subOpen,
+            onToggle: d.toggleSub ? () => d.toggleSub(sub.key) : undefined
+          }), subOpen && rows(sub.items));
+        }) : rows(g.items)));
       }) : React.createElement(RdEmpty, {
         query: d.query,
         scope: d.scope
@@ -9830,7 +9883,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         flexShrink: 0
       }
     }, React.createElement(RdColourIcon, {
-      kind: RD_COLOUR_ICON[p.kind] ? p.kind : 'time',
+      kind: p.kind === 'incdraft' ? 'incident' : RD_COLOUR_ICON[p.kind] ? p.kind : 'time',
       size: 18
     })), React.createElement("span", {
       style: {
@@ -12701,7 +12754,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     narrow,
     onItem,
     onDrop,
-    pill,
     everyone,
     need = false
   }) {
@@ -12728,9 +12780,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       ro.observe(el);
       return () => ro.disconnect();
     }, []);
-    const oneLine = cw >= (pill ? 700 : 560);
+    const oneLine = cw >= 600;
     const small = cw < 400;
-    const moreByName = !!pill || cw < 310;
+    const noteBeside = cw >= 480;
     const why = rdQtyWhy(x.qty, x.unit);
     const empty = need && !why && rdQty(x.qty, x.unit) == null;
     const nameEl = React.createElement("span", {
@@ -12749,20 +12801,47 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         color: 'var(--sd-colour-text-secondary)'
       }
     }, " \xB7 typed"));
-    const more = React.createElement(RdMore, {
-      ariaLabel: `More for ${x.name}`,
-      items: [...(noteOpen ? [] : [{
-        label: 'Add a note',
-        onClick: () => {
-          tapped.current = true;
-          setNoteOpen(true);
-        }
-      }]), {
-        label: everyone ? `Remove ${x.name} for everyone` : `Remove ${x.name}`,
-        danger: true,
-        onClick: () => onDrop(x.id)
-      }]
-    });
+    const noteBtn = React.createElement("button", {
+      type: "button",
+      className: "rd-chip",
+      "aria-expanded": noteOpen,
+      "aria-controls": noteOpen ? noteId : undefined,
+      "aria-label": `Note for ${x.name}${has ? ', has text' : ''}`,
+      onClick: () => {
+        tapped.current = !noteOpen;
+        setNoteOpen(!noteOpen);
+      }
+    }, has && !noteOpen && React.createElement("span", {
+      "aria-hidden": "true",
+      className: "rd-chip__dot"
+    }), "Note", React.createElement("span", {
+      className: "rd-acc-chevron",
+      "aria-hidden": "true"
+    }, React.createElement(SdIcon, {
+      name: "chevron-down",
+      size: 16
+    })));
+    const dropBtn = React.createElement("button", {
+      type: "button",
+      "aria-label": everyone ? `Remove ${x.name} for everyone` : `Remove ${x.name}`,
+      onClick: () => onDrop(x.id),
+      style: {
+        all: 'unset',
+        boxSizing: 'border-box',
+        cursor: 'pointer',
+        flexShrink: 0,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: 'var(--sd-spacing-touch-target)',
+        height: 'var(--sd-spacing-touch-target)',
+        borderRadius: 'var(--sd-radius-full)',
+        color: 'var(--sd-colour-text-secondary)'
+      }
+    }, React.createElement(SdIcon, {
+      name: "close",
+      size: 20
+    }));
     const counter = React.createElement(RdCounter, {
       id: x.id,
       value: x.qty,
@@ -12803,39 +12882,38 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }
     }, nameEl, counter, React.createElement("span", {
       style: RD_UNIT_BOX
-    }, unit), !!pill && React.createElement("span", {
-      style: RD_PILL_BOX
-    }, pill), more) : React.createElement(React.Fragment, null, React.createElement("div", {
+    }, unit), noteBtn, React.createElement("span", {
+      style: {
+        marginRight: -10,
+        display: 'flex'
+      }
+    }, dropBtn)) : React.createElement(React.Fragment, null, React.createElement("div", {
       style: {
         display: 'flex',
         alignItems: 'center',
         gap: 8,
         minHeight: 28
       }
-    }, nameEl, moreByName && React.createElement("span", {
+    }, nameEl, React.createElement("span", {
       style: {
         marginRight: -10,
         display: 'flex'
       }
-    }, more)), React.createElement("div", {
+    }, dropBtn)), React.createElement("div", {
       style: {
         display: 'flex',
         alignItems: 'center',
         flexWrap: 'wrap',
         columnGap: 8,
-        rowGap: 0
+        rowGap: 6
       }
     }, counter, React.createElement("span", {
       style: RD_UNIT_BOX
-    }, unit), !!pill && React.createElement("span", {
-      style: RD_PILL_BOX
-    }, pill), !moreByName && React.createElement("span", {
+    }, unit), noteBeside && noteBtn), !noteBeside && React.createElement("div", {
       style: {
-        marginLeft: 'auto',
-        marginRight: -10,
         display: 'flex'
       }
-    }, more))), (!!why || empty) && React.createElement("span", {
+    }, noteBtn)), (!!why || empty) && React.createElement("span", {
       id: `rd-qe-${x.id}`,
       style: {
         fontSize: 'var(--sd-font-size-xs)',
@@ -12874,7 +12952,6 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     onItem,
     onDrop,
     onAdd,
-    outOf,
     everyone,
     tried = false
   }) {
@@ -12913,13 +12990,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       onItem: onItem,
       onDrop: onDrop,
       everyone: everyone,
-      need: tried,
-      pill: outOf && React.createElement(RdNotEaten, {
-        on: !!outOf.map[x.id],
-        onToggle: () => outOf.set(x.id, !outOf.map[x.id]),
-        name: x.name,
-        word: rdNotWord(x.type, slot)
-      })
+      need: tried
     }))), React.createElement("div", {
       id: "rd-meal-f-items",
       "data-need": tried && !items.length ? '1' : undefined,
@@ -13371,7 +13442,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         fontSize: 'var(--sd-font-size-xs)',
         color: sub
       }
-    }, "It stays as typed and is not added to the service\u2019s list. You pick its amount and unit next."), React.createElement("span", {
+    }, "It is only on this record and is not saved to the list: meals are set up in Playground Web. You pick its amount and unit next."), React.createElement("span", {
       style: {
         display: 'flex',
         gap: 10
@@ -13611,13 +13682,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     narrow,
     mr,
     tried = false,
+    one = false,
     onOut,
     onQty,
     onPickSwap,
     onSwapEdit,
     onUnswap,
     onNone,
-    onLeave,
     onGone,
     onRestore
   }) {
@@ -13669,19 +13740,38 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       onToggle: () => onNone(!allOut),
       label: "Didn\u2019t eat anything",
       ariaLabel: `${first} did not eat anything`
-    }), onLeave && React.createElement("span", {
-      style: {
-        marginRight: -10,
-        display: 'flex'
+    }))), items.map((x, i) => {
+      if (one) {
+        return React.createElement("div", {
+          key: x.id,
+          "data-rd-child-item": x.id,
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            columnGap: 10,
+            rowGap: 0,
+            ...(i ? {
+              borderTop: '1px solid var(--sd-colour-border-subtle)'
+            } : null)
+          }
+        }, React.createElement("span", {
+          style: {
+            flex: '1 1 150px',
+            minWidth: 0,
+            fontSize: 'var(--sd-font-size-sm)',
+            fontWeight: 'var(--sd-font-weight-semibold)',
+            lineHeight: '22px',
+            overflowWrap: 'anywhere',
+            paddingBlock: 11
+          }
+        }, x.name), React.createElement(RdNotEaten, {
+          on: !!(mr.out || {})[x.id],
+          onToggle: () => onOut(x.id, !(mr.out || {})[x.id]),
+          name: `${x.name}, ${first}`,
+          word: rdNotWord(x.type, slot)
+        }));
       }
-    }, React.createElement(RdMore, {
-      ariaLabel: `More for ${c.name}`,
-      items: [{
-        label: `Remove ${first} from this meal`,
-        danger: true,
-        onClick: onLeave
-      }]
-    })))), items.map((x, i) => {
       if (gone[x.id]) {
         return React.createElement("div", {
           key: x.id,
@@ -13703,7 +13793,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
             color: sub,
             overflowWrap: 'anywhere'
           }
-        }, x.name, " \xB7 not on ", first, "\u2019s meal"), React.createElement(RdTextAction, {
+        }, x.name, " \xB7 not given to ", first), React.createElement(RdTextAction, {
           onClick: () => onRestore(x.id),
           ariaLabel: `Put ${x.name} back on ${first}’s meal`
         }, "Put back"));
@@ -13784,6 +13874,12 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           fontWeight: 'var(--sd-font-weight-semibold)'
         }
       }, RD_UNITS[x.unit].label)));
+      const notGiven = shownN > 1 && !sw ? React.createElement("button", {
+        type: "button",
+        className: "rd-chip",
+        "aria-label": `${cur.name} not given to ${first}`,
+        onClick: () => onGone(x.id)
+      }, "Not given") : null;
       const way = React.createElement(RdMore, {
         ariaLabel: `More for ${x.name}, ${first}`,
         items: [...(sw ? [{
@@ -13824,7 +13920,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           justifyContent: 'space-between',
           gap: 8
         }
-      }, pill, way)) : React.createElement("div", {
+      }, pill, notGiven, RD_MEAL_ITEM_MENU && way)) : React.createElement("div", {
         style: {
           display: 'flex',
           alignItems: 'center',
@@ -13834,7 +13930,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         }
       }, nameEl, amount, React.createElement("span", {
         style: RD_PILL_BOX
-      }, pill), way), !!why && React.createElement("span", {
+      }, pill), notGiven, RD_MEAL_ITEM_MENU && way), !!why && React.createElement("span", {
         id: `rd-qe-${c.id}-${x.id}`,
         style: {
           fontSize: 'var(--sd-font-size-xs)',
@@ -14830,16 +14926,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         onDrop: dropItem,
         onAdd: () => setPick('add'),
         everyone: !single,
-        tried: tried,
-        outOf: single && rows[0] && !rows[0].excluded && !blockedReason(people[0]) ? {
-          map: mealOf(rows[0].id).out || {},
-          set: (itemId, on) => setMealRow(rows[0].id, {
-            out: {
-              ...(mealOf(rows[0].id).out || {}),
-              [itemId]: on
-            }
-          })
-        } : null
+        tried: tried
       })), roundNoteOn && advancedOn && React.createElement(RdRoundNote, {
         value: roundNote,
         onChange: setRoundNote
@@ -15000,7 +15087,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
               const swapN = items.filter(x => (mr.swap || {})[x.id]);
               const ownN = items.filter(x => !(mr.swap || {})[x.id] && rdQty((mr.qty || {})[x.id], x.unit) != null);
               const goneN = items.filter(x => (mr.gone || {})[x.id]);
-              ['eaten', 'drunk'].forEach(w => {
+              ['eaten', 'drunk', 'taken'].forEach(w => {
                 const l = outN.filter(x => rdNotWord(x.type, slot) === w);
                 if (l.length) rest.push({
                   key: `mo-${w}`,
@@ -15010,7 +15097,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
               });
               if (goneN.length) rest.push({
                 key: 'mg',
-                text: `Not on ${first}’s meal: ${names(goneN)}`,
+                text: `Not given to ${first}: ${names(goneN)}`,
                 color: 'var(--sd-colour-text-primary)'
               });
               if (swapN.length) rest.push({
@@ -15113,15 +15200,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           }
         });
         const tidy = (eventKey === 'sun' || eventKey === 'meal' || eventKey === 'nappy') && !single && !advancedOn;
-        const leaveEl = !single && (eventKey === 'meal' && tidy ? items.length > 0 ? null : React.createElement(RdMore, {
-          key: "leave",
-          ariaLabel: `More for ${c.name}`,
-          items: [{
-            label: `Leave ${first} out of this meal`,
-            danger: true,
-            onClick: () => leaveOut(r.id)
-          }]
-        }) : advancedOn || tidy ? React.createElement("button", {
+        const leaveEl = !single && (eventKey === 'meal' && tidy ? null : advancedOn || tidy ? React.createElement("button", {
           key: "leave",
           type: "button",
           className: "rd-chip",
@@ -15240,7 +15319,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
             placeholder: roundNoteOn && roundNote.trim() ? 'Adds to the note for everyone' : `Optional note for ${first}`
           } : null
         });
-        const body = [mealOn && !single && !off && items.length > 0 && React.createElement(RdMealChild, {
+        const body = [mealOn && !off && items.length > 0 && React.createElement(RdMealChild, {
           key: "meal",
           c: c,
           items: items,
@@ -15248,6 +15327,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           narrow: narrow,
           mr: mealOf(r.id),
           tried: tried,
+          one: single,
           onOut: (itemId, on) => childOut(r.id, itemId, on),
           onQty: (itemId, v) => childQty(r.id, itemId, v),
           onPickSwap: itemId => setPick({
@@ -15258,8 +15338,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           onUnswap: itemId => childUnswap(r.id, itemId),
           onGone: itemId => childGone(r.id, itemId),
           onRestore: itemId => childRestore(r.id, itemId),
-          onNone: on => childNone(r.id, on),
-          onLeave: () => leaveOut(r.id)
+          onNone: on => childNone(r.id, on)
         }), hasState && narrow && React.createElement("div", {
           key: "found",
           style: {
@@ -15425,7 +15504,27 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           }, React.createElement(SdIcon, {
             name: "add",
             size: 16
-          }), "Add back"), canToggle && React.createElement("button", {
+          }), "Add back"), eventKey === 'meal' && !single && !off && !blocked && fold && React.createElement("button", {
+            type: "button",
+            "aria-label": `Remove ${first} from this meal`,
+            onClick: () => leaveOut(r.id),
+            style: {
+              all: 'unset',
+              boxSizing: 'border-box',
+              cursor: 'pointer',
+              flexShrink: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: 'var(--sd-spacing-touch-target)',
+              height: 'var(--sd-spacing-touch-target)',
+              borderRadius: 'var(--sd-radius-full)',
+              color: 'var(--sd-colour-text-secondary)'
+            }
+          }, React.createElement(SdIcon, {
+            name: "close",
+            size: 20
+          })), canToggle && React.createElement("button", {
             type: "button",
             id: `rd-tg-${r.id}`,
             "data-rd-toggle": r.id,
@@ -16009,7 +16108,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     };
     const who = React.createElement("strong", null, signerName);
     return React.createElement("div", {
-      className: 'ds-signature' + (inked ? ' has-ink' : '') + (signed ? ' is-signed' : '') + (invalid && !disabled ? ' ds-signature--error' : '') + (disabled ? ' ds-signature--disabled' : ''),
+      className: 'ds-signature rd-signature' + (inked ? ' has-ink' : '') + (signed ? ' is-signed' : '') + (invalid && !disabled ? ' ds-signature--error' : '') + (disabled ? ' ds-signature--disabled' : ''),
       role: "group",
       "aria-labelledby": `${id}-decl`,
       "aria-describedby": `${id}-err`
@@ -18162,6 +18261,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
   };
   const rdIncDay = on => on === 0 ? 'Today' : on === 1 ? 'Yesterday' : rdShortDate(rdAddDays(RD_TODAY, -on));
   const rdIncWhen = r => `${rdIncDay(r.on || 0)}, ${RD_AMPM(r.at)}`;
+  const rdIncBackdated = r => r.enteredAt != null && (r.enteredOn || 0) < (r.on || 0);
+  const rdIncLoggedDay = on => on === 0 ? 'today' : on === 1 ? 'yesterday' : `on ${rdShortDate(rdAddDays(RD_TODAY, -on))}`;
+  const rdIncLogged = r => `Logged ${rdIncLoggedDay(r.enteredOn || 0)}, ${RD_AMPM(r.enteredAt)}`;
   const rdIncNatureText = (r, max) => {
     const names = (r.natures || []).map(n => n.label);
     if (!names.length) return 'No kind chosen';
@@ -18219,7 +18321,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
             mode: 'typed',
             name: by
           } : rdIncScribble(n),
-          on: o.on,
+          on: o.enteredOn != null ? o.enteredOn : o.on,
           at: o.signedAt || o.enteredAt
         }
       };
@@ -18240,7 +18342,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         startedBy: by,
         on: o.on,
         at: o.at,
-        enteredOn: o.on,
+        enteredOn: o.enteredOn != null ? o.enteredOn : o.on,
         enteredAt: o.enteredAt,
         place: o.place,
         natures: o.natures.map(k => {
@@ -18284,12 +18386,17 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           ok: true
         }] : [])],
         notes: o.notes || '',
+        photos: rdIncPhotos((o.photos || []).map((x, i) => ({
+          id: `ph-seed-${n}-${i}`,
+          s: x
+        }))),
         sigs
       };
     };
     const k = RD_ALL_CHILDREN;
     const byId = id => k.find(c => c.id === id);
     return [rec(1, byId(1), {
+      photos: [1],
       by: 2,
       on: 0,
       at: '11:20',
@@ -18341,7 +18448,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       by: 2,
       on: 1,
       at: '14:10',
-      enteredAt: '14:40',
+      enteredOn: 0,
+      enteredAt: '8:15',
       place: 'Bathroom',
       natures: ['cut'],
       body: ['front:8,60'],
@@ -18369,6 +18477,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       completeAt: '15:10',
       completeOn: 1
     }), rec(6, byId(3), {
+      photos: [2, 5, 0],
       by: 2,
       on: 2,
       at: '9:20',
@@ -18596,7 +18705,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       text: ''
     },
     contacts: [rdIncNewContact(RD_NOW, 0)],
-    notes: ''
+    notes: '',
+    photos: []
   });
   const rdIncAll = data => [...data.records.map(r => ({
     ...r,
@@ -18608,7 +18718,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     kind: 'draft'
   }))];
   const rdIncSortKey = r => r.kind === 'draft' ? r.startedAt ? RD_MINS(r.startedAt) : 0 : -(r.on || 0) * 1440 + RD_MINS(r.at || '0:00');
-  const rdIncHasContent = f => !!(f.natures.length || f.body.length || f.place.trim() || f.circ.trim() || f.cause.trim() || f.symp.trim() || f.missing.trim() || f.removed.trim() || f.action.trim() || f.prevent.trim() || f.med.on || f.emerg.on || f.notes.trim() || f.contacts.some(c => c.name.trim() || c.role));
+  const rdIncHasContent = f => !!(f.natures.length || f.body.length || f.place.trim() || f.circ.trim() || f.cause.trim() || f.symp.trim() || f.missing.trim() || f.removed.trim() || f.action.trim() || f.prevent.trim() || f.med.on || f.emerg.on || f.notes.trim() || (f.photos || []).length || f.contacts.some(c => c.name.trim() || c.role));
   const RD_INC_SUB = 'var(--sd-colour-text-secondary)';
   const RD_INC_NEED = {
     fontSize: 12.5,
@@ -19383,9 +19493,433 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       size: 16
     }), "Add another attempt"));
   }
+  const RD_INC_PHOTO_MAX = 32;
+  const RD_INC_SAMPLE_SET = [{
+    sky: 'cyan-300',
+    ground: 'green-400',
+    mark: 'orange-400'
+  }, {
+    sky: 'green-300',
+    ground: 'grey-500',
+    mark: 'cyan-600'
+  }, {
+    sky: 'grey-300',
+    ground: 'orange-400',
+    mark: 'red-400'
+  }, {
+    sky: 'orange-300',
+    ground: 'cyan-500',
+    mark: 'green-600'
+  }, {
+    sky: 'purple-300',
+    ground: 'grey-400',
+    mark: 'orange-500'
+  }, {
+    sky: 'cyan-200',
+    ground: 'grey-500',
+    mark: 'red-400'
+  }];
+  const rdIncPhotos = list => (Array.isArray(list) ? list : []).filter(p => p && Number.isInteger(p.s) && p.s >= 0 && p.s < RD_INC_SAMPLE_SET.length).slice(0, RD_INC_PHOTO_MAX).map(p => ({
+    id: String(p.id || `ph-${p.s}`).slice(0, 24),
+    s: p.s
+  }));
+  const rdIncPhotoWord = n => `${n} photo${n === 1 ? '' : 's'}`;
+  function RdIncSample({
+    s,
+    size
+  }) {
+    const t = RD_INC_SAMPLE_SET[s % RD_INC_SAMPLE_SET.length];
+    const f = k => ({
+      fill: `var(--sd-colour-${k})`
+    });
+    return React.createElement("svg", {
+      viewBox: "0 0 80 80",
+      width: size,
+      height: size,
+      "aria-hidden": "true",
+      focusable: "false",
+      style: {
+        display: 'block',
+        width: '100%',
+        height: '100%'
+      },
+      preserveAspectRatio: "xMidYMid slice"
+    }, React.createElement("rect", {
+      width: "80",
+      height: "80",
+      style: f(t.sky)
+    }), React.createElement("rect", {
+      y: "48",
+      width: "80",
+      height: "32",
+      style: f(t.ground)
+    }), React.createElement("circle", {
+      cx: 18 + s % 3 * 22,
+      cy: "20",
+      r: "8",
+      style: f(t.mark)
+    }), React.createElement("rect", {
+      x: 34 + s % 2 * 14,
+      y: "30",
+      width: "8",
+      height: "26",
+      rx: "2",
+      style: f(t.mark)
+    }), React.createElement("rect", {
+      x: 26 + s % 2 * 14,
+      y: "30",
+      width: "24",
+      height: "6",
+      rx: "3",
+      style: f(t.mark)
+    }));
+  }
+  function RdIncNoConsent({
+    child
+  }) {
+    if (rdConsent(child)) return null;
+    return React.createElement("span", {
+      "data-consent": "none",
+      style: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        fontSize: 13,
+        lineHeight: 1.45,
+        fontWeight: 600,
+        color: 'var(--sd-colour-text-primary)'
+      }
+    }, React.createElement("span", {
+      className: `ds-pill ds-pill--sm ${RD_TONE.restrict.pill} ds-pill--minimal`,
+      "data-tone": "restrict",
+      title: "No photo or video consent on record"
+    }, "No photo consent"), React.createElement("span", {
+      style: {
+        fontWeight: 500,
+        color: RD_INC_SUB
+      }
+    }, rdIncFirst(child.name), " has none on record."));
+  }
+  function RdIncPhotos({
+    child,
+    value,
+    onChange,
+    offline
+  }) {
+    const [menu, setMenu] = useState(false);
+    const menuRef = React.useRef(null);
+    const [off, setOff] = useState(null);
+    useEffect(() => {
+      if (menu && menuRef.current && menuRef.current.scrollIntoView) menuRef.current.scrollIntoView({
+        block: 'nearest'
+      });
+    }, [menu]);
+    const n = value.length;
+    const full = n >= RD_INC_PHOTO_MAX;
+    const add = () => {
+      if (full) return;
+      setOff(null);
+      onChange([...value, {
+        id: `ph-${Date.now()}-${n}`,
+        s: n % RD_INC_SAMPLE_SET.length
+      }]);
+      setMenu(false);
+    };
+    const choice = {
+      all: 'unset',
+      boxSizing: 'border-box',
+      cursor: 'pointer',
+      display: 'flex',
+      alignItems: 'center',
+      gap: 12,
+      minHeight: 48,
+      padding: '4px 14px',
+      width: '100%',
+      borderBottom: '1px solid var(--sd-colour-border-subtle)',
+      fontSize: 14.5,
+      fontWeight: 600
+    };
+    return React.createElement("div", {
+      id: "rd-inc-f-photos",
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10
+      }
+    }, React.createElement("div", {
+      style: {
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 10
+      }
+    }, React.createElement(RdLabel, null, "Photos"), React.createElement("span", {
+      style: {
+        fontSize: 13,
+        fontWeight: 600,
+        color: RD_INC_SUB
+      }
+    }, n ? `${n} of ${RD_INC_PHOTO_MAX}` : 'Optional')), React.createElement(RdIncNoConsent, {
+      child: child
+    }), n > 0 && React.createElement("div", {
+      style: {
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: 14
+      }
+    }, value.map((p, i) => React.createElement("span", {
+      key: p.id,
+      style: {
+        position: 'relative',
+        width: 72,
+        height: 72,
+        borderRadius: 'var(--sd-radius-m)',
+        overflow: 'visible'
+      }
+    }, React.createElement("span", {
+      style: {
+        display: 'block',
+        width: 72,
+        height: 72,
+        borderRadius: 'var(--sd-radius-m)',
+        overflow: 'hidden',
+        border: '1px solid var(--sd-colour-border-subtle)'
+      }
+    }, React.createElement(RdIncSample, {
+      s: p.s,
+      size: 72
+    })), React.createElement("button", {
+      type: "button",
+      "aria-label": `Take off photo ${i + 1}`,
+      onClick: () => {
+        setOff({
+          p,
+          i
+        });
+        onChange(value.filter(x => x.id !== p.id));
+      },
+      className: "fp-btn",
+      style: {
+        all: 'unset',
+        boxSizing: 'border-box',
+        cursor: 'pointer',
+        position: 'absolute',
+        top: -11,
+        right: -11,
+        width: 44,
+        height: 44,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center'
+      }
+    }, React.createElement("span", {
+      style: {
+        width: 24,
+        height: 24,
+        borderRadius: '50%',
+        background: 'var(--sd-colour-surface-default)',
+        border: '1px solid var(--sd-colour-border-default)',
+        color: 'var(--sd-colour-text-primary)',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center'
+      }
+    }, React.createElement(SdIcon, {
+      name: "close",
+      size: 12
+    })))))), off && React.createElement("span", {
+      role: "status",
+      style: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        fontSize: 13,
+        color: RD_INC_SUB
+      }
+    }, "Photo taken off.", React.createElement(RdTextAction, {
+      onClick: () => {
+        const at = Math.min(off.i, value.length);
+        onChange([...value.slice(0, at), off.p, ...value.slice(at)].slice(0, RD_INC_PHOTO_MAX));
+        setOff(null);
+      }
+    }, "Put it back")), full ? React.createElement("span", {
+      style: {
+        fontSize: 13.5,
+        lineHeight: 1.45,
+        color: RD_INC_SUB
+      }
+    }, "That is the most a record can hold (", RD_INC_PHOTO_MAX, "). Take one off to add another.") : React.createElement("span", {
+      style: {
+        alignSelf: 'flex-start'
+      }
+    }, React.createElement(RdOutBtn, {
+      glyph: "camera",
+      expanded: menu,
+      controls: "rd-inc-photo-menu",
+      onClick: () => setMenu(m => !m)
+    }, n ? 'Add another photo' : 'Add photo')), menu && !full && React.createElement("div", {
+      ref: menuRef,
+      id: "rd-inc-photo-menu",
+      role: "group",
+      "aria-label": "Add a photo",
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        border: '1px solid var(--sd-colour-border-default)',
+        borderRadius: 'var(--sd-radius-lg)',
+        overflow: 'hidden',
+        maxWidth: 360
+      }
+    }, React.createElement("button", {
+      type: "button",
+      onClick: add,
+      className: "fp-row",
+      style: choice
+    }, React.createElement(SdIcon, {
+      name: "camera",
+      size: 20
+    }), "Take a photo"), React.createElement("button", {
+      type: "button",
+      onClick: add,
+      className: "fp-row",
+      style: choice
+    }, React.createElement(SdIcon, {
+      name: "image",
+      size: 20
+    }), "Choose from photos"), React.createElement("span", {
+      style: {
+        padding: '8px 14px',
+        fontSize: 12.5,
+        lineHeight: 1.4,
+        color: RD_INC_SUB,
+        background: 'var(--sd-colour-surface-sunken)'
+      }
+    }, "Prototype: both add a sample picture. The app opens the camera or the photo library.")), React.createElement("span", {
+      style: {
+        fontSize: 13,
+        lineHeight: 1.45,
+        color: RD_INC_SUB
+      }
+    }, offline && n ? `${rdIncPhotoWord(n)} held on this device until you are back online. ` : '', "Add photos before the record is signed: a signed record can\u2019t take more."));
+  }
+  function RdIncPhotoStrip({
+    photos,
+    childName,
+    offline
+  }) {
+    const [at, setAt] = useState(null);
+    const n = photos.length;
+    const nav = {
+      all: 'unset',
+      boxSizing: 'border-box',
+      cursor: 'pointer',
+      minHeight: 44,
+      padding: '0 6px',
+      fontSize: 14,
+      fontWeight: 600,
+      color: 'var(--sd-colour-action-primary)'
+    };
+    return React.createElement("span", {
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10
+      }
+    }, React.createElement("span", {
+      style: {
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: 8
+      }
+    }, photos.map((p, i) => React.createElement("button", {
+      key: p.id,
+      type: "button",
+      onClick: () => setAt(at === i ? null : i),
+      "aria-label": `Photo ${i + 1} of ${n}${at === i ? ', open' : ''}`,
+      "aria-pressed": at === i,
+      className: "fp-btn",
+      style: {
+        all: 'unset',
+        boxSizing: 'border-box',
+        cursor: 'pointer',
+        width: 56,
+        height: 56,
+        borderRadius: 'var(--sd-radius-m)',
+        overflow: 'hidden',
+        flexShrink: 0,
+        border: `${at === i ? 2 : 1}px solid ${at === i ? 'var(--sd-colour-action-primary)' : 'var(--sd-colour-border-subtle)'}`
+      }
+    }, React.createElement(RdIncSample, {
+      s: p.s,
+      size: 56
+    })))), at != null && photos[at] && React.createElement("span", {
+      style: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+        maxWidth: 340
+      }
+    }, React.createElement("span", {
+      role: "img",
+      "aria-label": `Sample photo ${at + 1} of ${n}, on ${childName}’s record`,
+      style: {
+        display: 'block',
+        width: '100%',
+        aspectRatio: '1 / 1',
+        borderRadius: 'var(--sd-radius-lg)',
+        overflow: 'hidden',
+        border: '1px solid var(--sd-colour-border-subtle)'
+      }
+    }, React.createElement(RdIncSample, {
+      s: photos[at].s,
+      size: 340
+    })), React.createElement("span", {
+      style: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 4
+      }
+    }, React.createElement("button", {
+      type: "button",
+      disabled: at === 0,
+      onClick: () => setAt(at - 1),
+      className: "fp-btn",
+      style: {
+        ...nav,
+        opacity: at === 0 ? 0.4 : 1
+      }
+    }, "Previous"), React.createElement("span", {
+      style: {
+        flex: 1,
+        textAlign: 'center',
+        fontSize: 13,
+        fontWeight: 600,
+        color: RD_INC_SUB
+      }
+    }, at + 1, " of ", n), React.createElement("button", {
+      type: "button",
+      disabled: at === n - 1,
+      onClick: () => setAt(at + 1),
+      className: "fp-btn",
+      style: {
+        ...nav,
+        opacity: at === n - 1 ? 0.4 : 1
+      }
+    }, "Next"), React.createElement("button", {
+      type: "button",
+      onClick: () => setAt(null),
+      className: "fp-btn",
+      style: nav
+    }, "Hide photo"))), offline && React.createElement("span", {
+      style: {
+        fontWeight: 500,
+        color: RD_INC_SUB
+      }
+    }, "Held on this device until you are back online."));
+  }
   function RdIncSummary({
     rec,
-    onJump
+    onJump,
+    offline
   }) {
     const ask = rdIncAsk(rec.natures);
     const row = (k, label, node) => React.createElement("div", {
@@ -19493,7 +20027,17 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         fontWeight: 500,
         color: RD_INC_SUB
       }
-    }, body))), row('when', 'When', rdIncWhen(rec)), row('where', 'Location', rec.place)].filter(Boolean)), section('The account', 0, [row('circ', 'What happened', rec.circ), ask.cause && rec.cause && row('cause', 'What caused it', rec.cause), ask.symp && rec.symp && row('symp', 'Symptoms', rec.symp), ask.missing && rec.missing && row('missing', 'Missing', rec.missing), ask.removed && rec.removed && row('removed', 'Taken or locked', rec.removed)].filter(Boolean)), section('What was done', 1, [row('action', 'Action taken', rec.action), row('prevent', 'To prevent it', rec.prevent), row('med', 'Medical attention', flag(rec.med.on, rec.med.text)), row('emerg', 'Emergency services', flag(rec.emerg.on, rec.emerg.text))]), section('Who was told', 2, told), rec.notes && React.createElement("div", {
+    }, body))), row('when', 'When', React.createElement(React.Fragment, null, rdIncWhen(rec), rdIncBackdated(rec) && React.createElement("span", {
+      style: {
+        display: 'block',
+        fontWeight: 500,
+        color: RD_INC_SUB
+      }
+    }, rdIncLogged(rec)))), row('where', 'Location', rec.place)].filter(Boolean)), section('The account', 0, [row('circ', 'What happened', rec.circ), ask.cause && rec.cause && row('cause', 'What caused it', rec.cause), ask.symp && rec.symp && row('symp', 'Symptoms', rec.symp), ask.missing && rec.missing && row('missing', 'Missing', rec.missing), ask.removed && rec.removed && row('removed', 'Taken or locked', rec.removed)].filter(Boolean)), (rec.photos || []).length > 0 && section(`Photos (${rec.photos.length})`, 0, [row('photos', 'Taken', React.createElement(RdIncPhotoStrip, {
+      photos: rec.photos,
+      childName: rec.childName || 'the child',
+      offline: !!offline
+    }))]), section('What was done', 1, [row('action', 'Action taken', rec.action), row('prevent', 'To prevent it', rec.prevent), row('med', 'Medical attention', flag(rec.med.on, rec.med.text)), row('emerg', 'Emergency services', flag(rec.emerg.on, rec.emerg.text))]), section('Who was told', 2, told), rec.notes && React.createElement("div", {
       style: {
         display: 'flex',
         flexDirection: 'column',
@@ -20043,9 +20587,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     child,
     authorName,
     educator,
+    others = [],
     phone,
     onSigned,
-    onDone
+    onDone,
+    onSwitchTo,
+    onLogout,
+    logoutLoses
   }) {
     const first = rdIncFirst(child.name);
     const guardians = rdPeople(child).guardians;
@@ -20056,6 +20604,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     });
     const [stage, setStage] = useState('sign');
     const [signed, setSigned] = useState(false);
+    const [switching, setSwitching] = useState(false);
+    const [askOut, setAskOut] = useState(false);
     const rootRef = React.useRef(null);
     useEffect(() => {
       const esc = e => {
@@ -20100,6 +20650,19 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       margin: '0 auto',
       boxSizing: 'border-box'
     };
+    const pickEducator = e => {
+      setSwitching(false);
+      if (onSwitchTo) onSwitchTo(e);
+      onDone();
+    };
+    const logOut = () => {
+      if (logoutLoses && !askOut) {
+        setAskOut(true);
+        return;
+      }
+      if (onLogout) onLogout();
+    };
+    const people = [educator, ...others];
     return React.createElement("div", {
       ref: rootRef,
       role: "dialog",
@@ -20297,8 +20860,90 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }), !signed && React.createElement(RdOutBtn, {
       xs: true,
       glyph: "edit",
-      onClick: () => setStage('sign')
-    }, "Go back and sign"))));
+      onClick: () => setStage('sign'),
+      style: {
+        minHeight: 44
+      }
+    }, "Go back and sign"), (onSwitchTo || onLogout) && React.createElement("div", {
+      style: {
+        alignSelf: 'stretch',
+        borderTop: '1px solid var(--sd-colour-border-default)',
+        paddingTop: 16,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 10
+      }
+    }, React.createElement("span", {
+      style: {
+        fontSize: 13,
+        color: RD_INC_SUB
+      }
+    }, rdIncFirst(educator.name), " not here?"), askOut ? React.createElement(React.Fragment, null, React.createElement("span", {
+      role: "alert",
+      style: {
+        fontSize: 13,
+        lineHeight: 1.45,
+        fontWeight: 600
+      }
+    }, signed ? 'Logging out keeps a draft. The signatures given so far, the family’s too, are not kept.' : 'Logging out keeps a draft. The signatures given so far are not kept.'), React.createElement("span", {
+      style: {
+        display: 'inline-flex',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        gap: 8
+      }
+    }, React.createElement(RdOutBtn, {
+      xs: true,
+      glyph: "signout",
+      id: "rd-inc-logout-yes",
+      onClick: logOut,
+      style: {
+        minHeight: 44
+      }
+    }, "Log out of ", SERVICE.name), React.createElement(RdOutBtn, {
+      xs: true,
+      onClick: () => setAskOut(false),
+      style: {
+        minHeight: 44
+      }
+    }, "Cancel"))) : React.createElement("span", {
+      style: {
+        display: 'inline-flex',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        gap: 8
+      }
+    }, onSwitchTo && React.createElement(RdOutBtn, {
+      xs: true,
+      glyph: "user-refresh",
+      id: "rd-inc-switch-educator",
+      onClick: () => setSwitching(true),
+      style: {
+        minHeight: 44
+      }
+    }, "Switch educator"), onLogout && React.createElement(RdOutBtn, {
+      xs: true,
+      glyph: "signout",
+      id: "rd-inc-logout",
+      onClick: logOut,
+      style: {
+        minHeight: 44
+      }
+    }, "Log out"))))), switching && React.createElement(RdEducatorSheet, {
+      educators: people,
+      current: educator,
+      serviceName: SERVICE.name,
+      onPick: pickEducator,
+      onClose: () => setSwitching(false),
+      reason: "enter your PIN to carry on",
+      subtitle: "This record keeps its author\u2019s name",
+      pinNote: "This record keeps its author\u2019s name. What you add is yours.",
+      onLogout: onLogout ? () => {
+        setSwitching(false);
+        logOut();
+      } : undefined
+    }));
   }
   function RdIncidentSheet({
     child,
@@ -20310,7 +20955,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     onClose,
     onDismiss,
     onDiscard,
-    onConfirm
+    onConfirm,
+    onKeepDraft,
+    onSwitchTo,
+    onLogout
   }) {
     const full = rdPhoneFull(phone);
     const first = rdIncFirst(child.name);
@@ -20336,6 +20984,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       notifier: null,
       parent: null
     });
+    const starter = React.useRef(draft ? draft.by : educator.name);
+    const [authorBy, setAuthorBy] = useState(null);
     const [slotOpen, setSlotOpen] = useState({});
     const [signTried, setSignTried] = useState(false);
     const [ping, setPing] = useState(0);
@@ -20374,15 +21024,14 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const oks = needs.map(n => n.length === 0);
     const anySig = !!sigs.author || ['witness', 'notifier', 'parent'].some(k => sigs[k] && sigs[k].capture);
     const mine = !draft || draft.by === educator.name;
-    const handed = !!draft && draft.by !== educator.name;
     const toDraft = () => ({
       ...f,
       step,
       childId: child.id,
       childName: child.name,
       room: child.room,
-      by: draft ? draft.by : educator.name,
-      startedBy: draft ? draft.by : educator.name,
+      by: starter.current,
+      startedBy: starter.current,
       startedAt: draft ? draft.startedAt : RD_NOW
     });
     const guarded = (run, text, yes) => step === 4 && anySig ? setLeave({
@@ -20440,6 +21089,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           notifier: null,
           parent: null
         });
+        setAuthorBy(null);
         setSent(null);
         setSlotOpen({});
         setSignTried(false);
@@ -20505,8 +21155,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         childName: child.name,
         room: child.room,
         status: 'signed',
-        by: educator.name,
-        startedBy: draft ? draft.by : educator.name,
+        by: authorBy || educator.name,
+        startedBy: starter.current,
         on: f.on,
         at: clamp(f.on, f.at),
         enteredOn: 0,
@@ -20531,9 +21181,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           ok: c.ok === true
         })),
         notes: rdCap(f.notes.trim(), 2000),
+        photos: rdIncPhotos(f.photos),
         sigs: {
           author: {
-            name: educator.name,
+            name: authorBy || educator.name,
             role: 'Educator',
             capture: sigs.author,
             on: 0,
@@ -20743,6 +21394,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       need: need.removed,
       tried: tried,
       fid: "removed"
+    }), React.createElement(RdIncPhotos, {
+      child: child,
+      value: f.photos || [],
+      onChange: ph => set({
+        photos: ph
+      }),
+      offline: offline
     }));
     const stepOne = React.createElement(React.Fragment, null, React.createElement(RdReqNote, null, "Needed to continue"), React.createElement(RdIncField, {
       label: "Action taken",
@@ -20821,8 +21479,12 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       triedN: triedN
     }));
     const stepThree = React.createElement(React.Fragment, null, React.createElement(RdIncSummary, {
-      rec: f,
-      onJump: jump
+      rec: {
+        ...f,
+        childName: child.name
+      },
+      onJump: jump,
+      offline: offline
     }), React.createElement(RdIncField, {
       label: "Additional notes",
       optional: true,
@@ -20857,12 +21519,18 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       slot: "author",
       id: "rd-inc-sig-author",
       child: child,
-      educator: educator,
+      educator: {
+        ...educator,
+        name: authorBy || educator.name
+      },
       value: sigs.author,
-      onChange: cap => setSigs(s => ({
-        ...s,
-        author: cap
-      })),
+      onChange: cap => {
+        setAuthorBy(cap ? educator.name : null);
+        setSigs(s => ({
+          ...s,
+          author: cap
+        }));
+      },
       invalid: signTried && !sigs.author
     }), ['witness', 'notifier'].map(k => React.createElement(RdIncSigSlot, {
       key: k,
@@ -20909,7 +21577,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         ...s,
         n: (sent ? sent.n : 0) + 1
       }),
-      onHandOver: () => setFamily(true),
+      onHandOver: () => {
+        if (onKeepDraft) onKeepDraft(toDraft());
+        setFamily(true);
+      },
       onClear: () => setSigs(s => ({
         ...s,
         parent: null
@@ -20972,15 +21643,15 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           color: RD_SYNC_FG,
           fontWeight: 600
         }
-      }, "Saved on this device \xB7 syncs when there\u2019s signal"))) : React.createElement(React.Fragment, null, handed && React.createElement(React.Fragment, null, React.createElement("span", {
+      }, "Saved on this device \xB7 syncs when there\u2019s signal"))) : React.createElement(React.Fragment, null, starter.current !== (authorBy || educator.name) && React.createElement(React.Fragment, null, React.createElement("span", {
         style: nw
       }, "Started by ", React.createElement("b", {
         style: b
-      }, draft.by)), ' · '), React.createElement("span", {
+      }, starter.current)), ' · '), React.createElement("span", {
         style: nw
       }, "Recorded by ", React.createElement("b", {
         style: b
-      }, educator.name)), ' · ', f.on || f.at !== RD_NOW ? React.createElement(React.Fragment, null, React.createElement("span", {
+      }, authorBy || educator.name)), ' · ', f.on || f.at !== RD_NOW ? React.createElement(React.Fragment, null, React.createElement("span", {
         style: nw
       }, "happened ", React.createElement("b", {
         style: b
@@ -21200,14 +21871,21 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }, draft.by, " started this draft, so only they can delete it. You can keep going, or close it and it stays here."))))), foot), family && React.createElement(RdIncFamilySign, {
       rec: f,
       child: child,
-      authorName: educator.name,
+      authorName: authorBy || educator.name,
       educator: educator,
+      others: others,
       phone: phone,
       onSigned: sig => setSigs(s => ({
         ...s,
         parent: sig
       })),
-      onDone: () => setFamily(false)
+      onDone: () => setFamily(false),
+      onSwitchTo: onSwitchTo,
+      logoutLoses: true,
+      onLogout: onLogout ? () => {
+        onKeepDraft && onKeepDraft(toDraft());
+        onLogout();
+      } : undefined
     }));
   }
   function RdIncidentRecord({
@@ -21218,7 +21896,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     others,
     onClose,
     onSign,
-    onSend
+    onSend,
+    onSwitchTo,
+    onLogout
   }) {
     const full = rdPhoneFull(phone);
     const child = rdIncChild(rec.childId) || {
@@ -21233,6 +21913,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const [value, setValue] = useState(null);
     const [tried, setTried] = useState(false);
     const [family, setFamily] = useState(false);
+    const here = !offline || !!rec.local;
     const closeRef = React.useRef(onClose);
     const cancelAdd = () => {
       const k = adding;
@@ -21366,7 +22047,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
             }
           }, RD_INC_SLOTS[k].title),
           offline: offline,
-          deviceOk: !offline,
+          deviceOk: here,
           sent: rec.sent,
           onHandOver: () => setFamily(true),
           onSend: sd => onSend && onSend(rec.id, sd)
@@ -21401,7 +22082,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           fontSize: 12.5,
           color: RD_INC_SUB
         }
-      }, "Not signed yet")), !offline && React.createElement(RdOutBtn, {
+      }, "Not signed yet")), here && React.createElement(RdOutBtn, {
         xs: true,
         glyph: "edit",
         id: `rd-inc-add-${k}`,
@@ -21545,7 +22226,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       className: "ds-message-box__title"
     }, "Signed by ", lockWho.join(' and '), ". It can\u2019t be changed."))), React.createElement("p", {
       className: "ds-message-box__body"
-    }, status === 'unsigned' ? rec.sent ? `A request was sent to ${rdIncNameList(rec.sent.to)} in their app. ${offline ? 'You can add a signature once you are back online.' : 'You can send it again, or take the signature on this device, below.'} ` : `The parent or guardian’s signature is still to come. ${offline ? 'You can add it once you are back online.' : 'You can add it below.'} ` : '', "If something here is wrong, it can\u2019t be changed in this app. Tell your service\u2019s leader."))), React.createElement(RdIncSummary, {
+    }, status === 'unsigned' ? rec.sent ? `A request was sent to ${rdIncNameList(rec.sent.to)} in their app. ${!here ? 'You can add a signature once you are back online.' : offline ? 'You can take the signature on this device.' : 'You can send it again, or take the signature on this device, below.'} ` : `The parent or guardian’s signature is still to come. ${!here ? 'You can add it once you are back online.' : 'You can add it below.'} ` : '', "If something here is wrong, it can\u2019t be changed in this app. Tell your service\u2019s leader."))), React.createElement(RdIncSummary, {
       rec: rec
     }), React.createElement("div", {
       style: {
@@ -21553,7 +22234,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         flexDirection: 'column',
         gap: 12
       }
-    }, React.createElement(RdLabel, null, "Signatures"), sigRows, offline && slots.some(k => !signed(k)) && React.createElement(RdBlockedNote, {
+    }, React.createElement(RdLabel, null, "Signatures"), sigRows, !here && slots.some(k => !signed(k)) && React.createElement(RdBlockedNote, {
       text: "Adding a signature needs a connection. The record the centre holds is not on this device."
     }))), adding ? React.createElement(RdSheetFoot, {
       phone: phone,
@@ -21578,7 +22259,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       child: child,
       authorName: rec.sigs.author.name,
       educator: educator,
+      others: others,
       phone: phone,
+      onSwitchTo: onSwitchTo,
+      onLogout: onLogout,
       onSigned: sig => onSign(rec.id, 'parent', sig),
       onDone: () => {
         setFamily(false);
@@ -21912,7 +22596,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           fontSize: 12.5,
           color: sub
         }
-      }, draft ? `Started by ${r.by} at ${RD_AMPM(r.startedAt)}` : `${rdIncWhen(r)} · by ${r.by}`, r.local && React.createElement("span", {
+      }, draft ? `Started by ${r.by} at ${RD_AMPM(r.startedAt)}` : `${rdIncWhen(r)} · by ${r.by}${rdIncBackdated(r) ? ` · logged ${rdIncLoggedDay(r.enteredOn || 0)}` : ''}`, r.local && React.createElement("span", {
         style: {
           color: RD_SYNC_FG,
           fontWeight: 600
@@ -21968,7 +22652,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       others: others,
       onClose: () => setOpenId(null),
       onSign: sign,
-      onSend: ctx.sendRequest
+      onSend: ctx.sendRequest,
+      onSwitchTo: ctx.switchActing,
+      onLogout: ctx.logOutNow
     }));
   }
   function RdSignSheet({
@@ -23133,6 +23819,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     emergencyRunning = false,
     openOnCounts = false,
     fromCounts = false,
+    countsRoom = null,
     onBackToCounts,
     onSignIn,
     onContacts,
@@ -23343,17 +24030,19 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       kind: 'discard',
       back: true
     }) : onBackToCounts() : requestClose();
+    const requestLeave = () => amend ? requestBack() : requestClose();
     const discard = () => {
       if (!amend) rdCountDraft.routine = null;
       const next = confirm;
       setConfirm(null);
-      if (next && next.kind === 'open') onOpenCount(next.h);else if (next && next.back) onBackToCounts();else onClose();
+      if (next && next.kind === 'open') onOpenCount(next.h, next.room);else if (next && next.back) onBackToCounts();else onClose();
     };
-    const openCount = h => {
+    const openCount = (h, room) => {
       if (!amend && hasProgress) setConfirm({
         kind: 'open',
-        h
-      });else onOpenCount(h);
+        h,
+        room
+      });else onOpenCount(h, room);
     };
     useEffect(() => {
       const esc = e => {
@@ -23370,7 +24059,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           setShowCounts(false);
           return;
         }
-        requestClose();
+        requestLeave();
       };
       window.addEventListener('keydown', esc);
       return () => window.removeEventListener('keydown', esc);
@@ -23584,8 +24273,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       }
     }, !phone && React.createElement("button", {
       type: "button",
-      "aria-label": "Cancel",
-      onClick: requestClose,
+      "aria-label": amend ? 'Back' : 'Cancel',
+      onClick: requestLeave,
       className: "rd-scrim",
       style: {
         all: 'unset',
@@ -23624,7 +24313,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         flexShrink: 0,
         ...full.head
       }
-    }, (phone || canBack) && React.createElement(RdSheetBack, {
+    }, (phone || amend) && React.createElement(RdSheetBack, {
       onClick: requestBack
     }), React.createElement("span", {
       style: {
@@ -23721,7 +24410,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }, " accounted for")), onOpenEducator && React.createElement(RdActingAs, {
       educator: educator,
       onOpen: onOpenEducator
-    }), !phone && React.createElement("button", {
+    }), !phone && !amend && React.createElement("button", {
       type: "button",
       "aria-label": "Close",
       onClick: requestClose,
@@ -23887,13 +24576,13 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       history: history,
       rooms: rooms,
       phone: phone,
-      startRoom: startView,
+      startRoom: countsRoom || startView,
       conn: conn,
       onBack: () => setShowCounts(false),
       onClose: requestClose,
-      onOpen: h => {
+      onOpen: (h, room) => {
         setShowCounts(false);
-        openCount(h);
+        openCount(h, room);
       }
     }), (hasPeople || amend) && React.createElement("div", {
       style: {
@@ -28234,7 +28923,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         all: 'unset',
         position: 'absolute',
         inset: 0,
-        zIndex: 29
+        zIndex: 22
       }
     }));
   }
@@ -28621,6 +29310,19 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       rdIncStore.data = n;
       return n;
     });
+    const switchActing = e => {
+      if (e.name !== educator.name) {
+        setEducator(e);
+        showToast(`Now recording as ${e.name}`);
+      }
+    };
+    const logOutNow = props.onSignOut ? () => {
+      if (emRunning) {
+        emRefuse();
+        return;
+      }
+      props.onSignOut();
+    } : undefined;
     const sendRequest = (id, s) => {
       if (conn === 'offline') return;
       saveInc(d => ({
@@ -28834,7 +29536,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         kind: 'headcount'
       });
     };
-    const openCount = h => {
+    const openCount = (h, room) => {
       if (readOnly) {
         showToast(readOnlyMsg);
         return;
@@ -28846,7 +29548,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       setSheet({
         kind: 'headcount',
         countId: h.id,
-        fromCounts: true
+        fromCounts: true,
+        countsRoom: room || null
       });
     };
     const [hcSign, setHcSign] = useState(null);
@@ -29240,6 +29943,22 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         by: educator.name
       }, ...rdOutbox.items];
     };
+    const queueIncDraft = c => {
+      const item = {
+        id: 'qd-' + c.id,
+        label: `Incident draft · ${c.name}`,
+        kind: 'incdraft',
+        childIds: [],
+        at: RD_NOW,
+        by: educator.name
+      };
+      setPending(q => [item, ...q.filter(p => p.id !== item.id)]);
+      rdOutbox.items = [item, ...rdOutbox.items.filter(p => p.id !== item.id)];
+    };
+    const dropIncDraft = id => {
+      setPending(q => q.filter(p => p.id !== 'qd-' + id));
+      rdOutbox.items = rdOutbox.items.filter(p => p.id !== 'qd-' + id);
+    };
     const isPendingEvent = (c, kind, rid) => pending.some(p => (p.kind === kind || kind === 'attendance' && !!(RD_BULK[p.kind] && RD_BULK[p.kind].attendance)) && p.childIds.includes(c.id) && (!rid || !p.recs || p.recs[c.id] === rid));
     const syncTimers = React.useRef([]);
     const setConnection = next => {
@@ -29610,6 +30329,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         inc,
         saveInc,
         sendRequest,
+        switchActing,
+        logOutNow,
         others: educators.filter(e => e.name !== educator.name),
         offline: conn === 'offline',
         openDraft: id => {
@@ -29758,9 +30479,11 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         onOpenCount: openCount,
         openOnCounts: !!sheet.openCounts,
         fromCounts: !!sheet.fromCounts,
+        countsRoom: sheet.countsRoom || null,
         onBackToCounts: () => setSheet({
           kind: 'headcount',
-          openCounts: true
+          openCounts: true,
+          countsRoom: sheet.countsRoom || null
         }),
         onOpenEducator: () => {
           setEducatorNoPin(false);
@@ -29954,6 +30677,15 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       educator: educator,
       others: educators.filter(e => e.name !== educator.name),
       draft: inc.drafts[incident.id],
+      onKeepDraft: dr => saveInc(d => ({
+        ...d,
+        drafts: {
+          ...d.drafts,
+          [incident.id]: dr
+        }
+      })),
+      onSwitchTo: switchActing,
+      onLogout: logOutNow,
       onDismiss: (dr, info) => {
         saveInc(d => ({
           ...d,
@@ -29962,9 +30694,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
             [incident.id]: dr
           }
         }));
+        if (conn === 'offline') queueIncDraft(incident);
         setIncident(null);
         const ch = askChange && askChange.list.find(m => m.id === incident.id);
-        showToast(ch ? `Draft kept — finish it in ${ch.toName}` : `Draft saved${info && info.lostSignatures ? ' · the signatures were not kept' : dest ? '' : ' · find it in Incident records'}`);
+        showToast(ch ? `Draft kept — finish it in ${ch.toName}` : `${conn === 'offline' ? 'Draft saved on this device' : 'Draft saved'}${info && info.lostSignatures ? ' · the signatures were not kept' : dest ? '' : ' · find it in Incident records'}`);
       },
       onClose: () => setIncident(null),
       onDiscard: () => {
@@ -29979,6 +30712,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
             drafts: n
           };
         });
+        dropIncDraft(id);
         setIncident(null);
         showToast('Draft discarded');
       },
@@ -29999,6 +30733,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
             drafts: n
           };
         });
+        dropIncDraft(c.id);
         setRoster(rs => rs.map(x => x.id === c.id ? {
           ...x,
           incidents: [{
@@ -30127,6 +30862,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         others: educators.filter(e => e.name !== educator.name),
         onClose: () => setIncOpen(null),
         onSend: sendRequest,
+        onSwitchTo: switchActing,
+        onLogout: logOutNow,
         onSign: (id, slot, sig) => saveInc(d => ({
           ...d,
           records: d.records.map(x => x.id === id ? {
@@ -31206,7 +31943,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const load = useRdLoad();
     const offline = conn === 'offline';
     const [tried, setTried] = React.useState(false);
-    const open = h => offline ? setTried(true) : onOpen(h);
+    const open = h => offline ? setTried(true) : onOpen(h, roomF);
     const history = allHistory.filter(h => roomF === 'all' || (h.rooms || []).includes(roomF));
     const roomLabel = roomF === 'all' ? 'All rooms' : (rooms.find(r => r.key === roomF) || {}).name || roomF;
     const [q, setQ] = React.useState('');
